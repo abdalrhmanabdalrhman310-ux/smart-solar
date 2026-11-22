@@ -5,8 +5,6 @@ import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
-import retrofit2.http.Field
-import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.Multipart
 import retrofit2.http.POST
@@ -28,65 +26,36 @@ interface SolarApiService {
     @GET(PhpEndpointContract.FILE_SETTINGS)
     suspend fun getSettings(): ApiBaseResponse<PlatformSettingsDto>
 
-    // 2. auth.php
+    // 2. auth.php (Official actions: login, register_customer, register_engineer, register_seller, me, update_profile, logout)
     @POST(PhpEndpointContract.FILE_AUTH)
     suspend fun login(
         @Body request: LoginRequestDto,
-        @Query("action") actionQuery: String = "login"
-    ): ApiBaseResponse<AuthPayloadDto>
-
-    @FormUrlEncoded
-    @POST(PhpEndpointContract.FILE_AUTH)
-    suspend fun loginForm(
-        @Query("action") actionQuery: String = "login",
-        @Field("action") action: String = "login",
-        @Field("email") email: String,
-        @Field("password") password: String
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_LOGIN
     ): ApiBaseResponse<AuthPayloadDto>
 
     @POST(PhpEndpointContract.FILE_AUTH)
-    suspend fun registerClient(
-        @Body request: RegisterClientRequestDto,
-        @Query("action") actionQuery: String = request.action
-    ): ApiBaseResponse<AuthPayloadDto>
-
-    @FormUrlEncoded
-    @POST(PhpEndpointContract.FILE_AUTH)
-    suspend fun registerClientForm(
-        @Query("action") actionQuery: String = "register",
-        @Field("action") action: String = "register",
-        @Field("role") role: String = "client",
-        @Field("full_name") fullName: String,
-        @Field("name") name: String = fullName,
-        @Field("email") email: String,
-        @Field("phone") phone: String,
-        @Field("city") city: String,
-        @Field("address") address: String,
-        @Field("password") password: String,
-        @Field("confirm_password") confirmPassword: String = password,
-        @Field("password_confirmation") passwordConfirmation: String = password
+    suspend fun registerCustomer(
+        @Body request: RegisterCustomerRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REGISTER_CUSTOMER
     ): ApiBaseResponse<AuthPayloadDto>
 
     @Multipart
     @POST(PhpEndpointContract.FILE_AUTH)
     suspend fun registerEngineerMultipart(
-        @Query("action") actionQuery: String = "register",
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REGISTER_ENGINEER,
         @Part("action") action: RequestBody,
-        @Part("role") role: RequestBody,
-        @Part("full_name") fullName: RequestBody,
         @Part("name") name: RequestBody,
         @Part("age") age: RequestBody,
+        @Part("experience_years") experienceYears: RequestBody,
         @Part("email") email: RequestBody,
         @Part("phone") phone: RequestBody,
-        @Part("city") city: RequestBody,
-        @Part("password") password: RequestBody,
-        @Part("confirm_password") confirmPassword: RequestBody,
-        @Part("password_confirmation") passwordConfirmation: RequestBody,
-        @Part("specialization") specialization: RequestBody,
         @Part("qualification") qualification: RequestBody,
-        @Part("years_experience") yearsExperience: RequestBody,
+        @Part("specialization") specialization: RequestBody,
+        @Part("city") city: RequestBody,
+        @Part("status") status: RequestBody,
         @Part("bio") bio: RequestBody,
-        @Part("previous_projects") previousProjects: RequestBody,
+        @Part("previous_works") previousWorks: RequestBody,
+        @Part("password") password: RequestBody,
         @Part avatar: MultipartBody.Part?,
         @Part portfolioImages: List<MultipartBody.Part>,
         @Part certificateImages: List<MultipartBody.Part>
@@ -94,52 +63,38 @@ interface SolarApiService {
 
     @Multipart
     @POST(PhpEndpointContract.FILE_AUTH)
-    suspend fun registerVendorMultipart(
-        @Query("action") actionQuery: String = "register",
+    suspend fun registerSellerMultipart(
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REGISTER_SELLER,
         @Part("action") action: RequestBody,
-        @Part("role") role: RequestBody,
-        @Part("full_name") fullName: RequestBody,
         @Part("name") name: RequestBody,
+        @Part("store_name") storeName: RequestBody,
+        @Part("business_type") businessType: RequestBody,
+        @Part("commercial_register") commercialRegister: RequestBody,
         @Part("email") email: RequestBody,
         @Part("phone") phone: RequestBody,
         @Part("city") city: RequestBody,
         @Part("address") address: RequestBody,
-        @Part("store_address") storeAddress: RequestBody,
-        @Part("password") password: RequestBody,
-        @Part("confirm_password") confirmPassword: RequestBody,
-        @Part("password_confirmation") passwordConfirmation: RequestBody,
-        @Part("store_name") storeName: RequestBody,
-        @Part("business_type") businessType: RequestBody,
         @Part("store_description") storeDescription: RequestBody,
-        @Part("commercial_register") commercialRegister: RequestBody,
-        @Part storeLogo: MultipartBody.Part?,
+        @Part("password") password: RequestBody,
+        @Part avatar: MultipartBody.Part?,
         @Part storeImage: MultipartBody.Part?
     ): ApiBaseResponse<AuthPayloadDto>
 
     @GET(PhpEndpointContract.FILE_AUTH)
-    suspend fun fetchProfile(@Query("action") action: String = "profile"): ApiBaseResponse<AuthPayloadDto>
+    suspend fun fetchMe(
+        @Query("action") action: String = PhpEndpointContract.ACTION_ME
+    ): ApiBaseResponse<AuthPayloadDto>
 
     @POST(PhpEndpointContract.FILE_AUTH)
     suspend fun updateProfile(
         @Body request: UpdateProfileRequestDto,
-        @Query("action") actionQuery: String = "update_profile"
-    ): ApiBaseResponse<AuthPayloadDto>
-
-    @FormUrlEncoded
-    @POST(PhpEndpointContract.FILE_AUTH)
-    suspend fun updateProfileForm(
-        @Query("action") actionQuery: String = "update_profile",
-        @Field("action") action: String = "update_profile",
-        @Field("full_name") fullName: String,
-        @Field("phone") phone: String,
-        @Field("city") city: String,
-        @Field("address") address: String
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_UPDATE_PROFILE
     ): ApiBaseResponse<AuthPayloadDto>
 
     @POST(PhpEndpointContract.FILE_AUTH)
     suspend fun logout(
-        @Body request: GenericActionRequestDto = GenericActionRequestDto("logout"),
-        @Query("action") actionQuery: String = "logout"
+        @Body request: GenericActionRequestDto = GenericActionRequestDto(PhpEndpointContract.ACTION_LOGOUT),
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_LOGOUT
     ): ApiBaseResponse<Unit>
 
     // 3. products.php

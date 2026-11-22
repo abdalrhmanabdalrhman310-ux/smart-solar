@@ -2,11 +2,15 @@ package com.smartsolar.app
 
 import com.smartsolar.app.data.remote.ApiBaseResponse
 import com.smartsolar.app.data.remote.AuthPayloadDto
+import com.smartsolar.app.data.remote.EngineerDto
+import com.smartsolar.app.data.remote.EngineersPayloadDto
 import com.smartsolar.app.data.remote.NetworkClientFactory
 import com.smartsolar.app.data.remote.ProductsPayloadDto
 import com.smartsolar.app.domain.model.ApprovalStatus
+import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.UserRole
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.squareup.moshi.JsonEncodingException
 import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
@@ -50,6 +54,72 @@ class PhpApiParsingTest {
     }
 
     @Test
+    fun `parses ok boolean and official customer seller engineer field aliases`() {
+        val json = """
+            {
+              "ok": true,
+              "message": "تم جلب البيانات",
+              "data": {
+                "user": {
+                  "id": 77,
+                  "name": "سالم باحميش",
+                  "email": "salem@yemen.test",
+                  "role": "customer",
+                  "approval_status": "needs_completion",
+                  "experience_years": "6",
+                  "previous_works": "محطة 50 كيلوواط في عدن",
+                  "status": "busy"
+                }
+              }
+            }
+        """.trimIndent()
+
+        val type = Types.newParameterizedType(ApiBaseResponse::class.java, AuthPayloadDto::class.java)
+        val adapter = moshi.adapter<ApiBaseResponse<AuthPayloadDto>>(type)
+        val parsed = adapter.fromJson(json)
+
+        assertNotNull(parsed)
+        assertTrue(parsed!!.isOperationSuccess())
+        val user = parsed.data?.resolvedUser()
+        assertNotNull(user)
+        assertEquals("سالم باحميش", user!!.name)
+        assertEquals(UserRole.CLIENT, UserRole.fromApi(user.role))
+        assertEquals(UserRole.VENDOR, UserRole.fromApi("seller"))
+        assertEquals(ApprovalStatus.NEEDS_COMPLETION, ApprovalStatus.fromApi(user.approvalStatus))
+        assertTrue(ApprovalStatus.isKnownApprovalValue("needs_completion"))
+        assertFalse(ApprovalStatus.isKnownApprovalValue("busy"))
+        assertEquals(6, user.experienceYears)
+        assertEquals("محطة 50 كيلوواط في عدن", user.previousWorks)
+        assertEquals(EngineerAvailability.BUSY, EngineerAvailability.fromApi(user.status))
+
+        val engJson = """
+            {
+              "ok": true,
+              "data": {
+                "engineers": [
+                  {
+                    "id": "9",
+                    "name": "م. ياسر الحالمي",
+                    "city": "تعز",
+                    "experience_years": "11",
+                    "previous_works": "منظومات آبار زراعية",
+                    "status": "unavailable"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val engType = Types.newParameterizedType(ApiBaseResponse::class.java, EngineersPayloadDto::class.java)
+        val engResp = moshi.adapter<ApiBaseResponse<EngineersPayloadDto>>(engType).fromJson(engJson)
+        val eng: EngineerDto? = (engResp?.data?.engineers ?: engResp?.data?.items)?.firstOrNull()
+        assertNotNull(eng)
+        assertEquals("م. ياسر الحالمي", eng!!.name)
+        assertEquals(11, eng.experienceYears)
+        assertEquals("منظومات آبار زراعية", eng.previousWorks)
+        assertEquals(EngineerAvailability.UNAVAILABLE, EngineerAvailability.fromApi(eng.status))
+    }
+
+    @Test
     fun `parses products list and maps Arabic or English categories`() {
         val json = """
             {
@@ -85,7 +155,7 @@ class PhpApiParsingTest {
     fun `detects session_expired response`() {
         val json = """
             {
-              "success": false,
+              "ok": false,
               "session_expired": true,
               "message": "Session expired"
             }
@@ -178,7 +248,7 @@ class PhpApiParsingTest {
 
     @Test
     fun `extracts Arabic error message and errors map from HTTP 400 JSON`() {
-        val body = """{"success":false,"message":"البريد الإلكتروني مستخدم مسبقاً","errors":{"email":["البريد مسجل"]}}"""
+        val body = """{"ok":false,"message":"البريد الإلكتروني مستخدم مسبقاً","errors":{"email":["البريد مسجل"]}}"""
         val extracted = NetworkClientFactory.extractServerErrorDetails(body)
         assertFalse(extracted.sessionExpired)
         assertTrue(extracted.message.contains("البريد الإلكتروني مستخدم مسبقاً"))
@@ -186,5 +256,21 @@ class PhpApiParsingTest {
 
         val htmlExtracted = NetworkClientFactory.extractServerErrorDetails("<html><body>Bad Request</body></html>")
         assertEquals("", htmlExtracted.message)
+    }
+
+    @Test
+    fun `yemen locale utils validates Yemeni phones normalizes digits and formats YER`() {
+        assertEquals("777123456", YemenLocaleUtils.cleanPhone("٧٧٧ ١٢٣-٤٥٦"))
+        assertTrue(YemenLocaleUtils.isValidYemeniPhone("777123456"))
+        assertTrue(YemenLocaleUtils.isValidYemeniPhone("+967711222333"))
+        assertTrue(YemenLocaleUtils.isValidYemeniPhone("00967733445566"))
+        assertTrue(YemenLocaleUtils.isValidYemeniPhone("01234567"))
+        assertFalse(YemenLocaleUtils.isValidYemeniPhone("0501234567"))
+        assertFalse(YemenLocaleUtils.isValidYemeniPhone("12345"))
+
+        assertEquals("150,000 ر.ي", YemenLocaleUtils.formatYer(150000.0))
+        assertTrue(YemenLocaleUtils.YEMEN_GOVERNORATES.contains("صنعاء"))
+        assertTrue(YemenLocaleUtils.YEMEN_GOVERNORATES.contains("عدن"))
+        assertEquals(21, YemenLocaleUtils.YEMEN_GOVERNORATES.size)
     }
 }

@@ -63,6 +63,7 @@ import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.ErrorStateView
 import com.smartsolar.app.ui.components.InlineResultBanner
@@ -155,7 +156,7 @@ fun VendorHomeScreen(
                 VendorStatCard("الطلبات", "${stats.totalOrders}", Modifier.weight(1f))
                 VendorStatCard(
                     "إجمالي المبيعات",
-                    stats.totalSalesAmount?.let { "${"%.2f".format(it)} $" } ?: "غير متوفرة",
+                    stats.totalSalesAmount?.let { YemenLocaleUtils.formatYer(it) } ?: "غير متوفرة",
                     Modifier.weight(1f)
                 )
             }
@@ -319,7 +320,7 @@ fun VendorProductsScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(product.name, style = MaterialTheme.typography.titleSmall)
                                             Text(product.category.arabicLabel, style = MaterialTheme.typography.labelSmall, color = SolarGreenDark)
-                                            Text("${"%.2f".format(product.price)} $", style = MaterialTheme.typography.titleSmall, color = SolarGreenPrimary)
+                                            Text(YemenLocaleUtils.formatYer(product.price), style = MaterialTheme.typography.titleSmall, color = SolarGreenPrimary)
                                             StatusPill(
                                                 label = "المخزون: ${product.stock}",
                                                 background = if (product.stock > 0) SolarGreenLight else SolarRedSoft,
@@ -471,7 +472,7 @@ fun VendorProductFormScreen(
                         OutlinedTextField(
                             value = priceText,
                             onValueChange = { priceText = it },
-                            label = { Text("السعر ($)") },
+                            label = { Text("السعر (ر.ي)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.weight(1f).testTag("vendor_product_price_input")
@@ -593,12 +594,12 @@ fun VendorOrdersScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("${item.productName} × ${item.quantity}", style = MaterialTheme.typography.bodySmall)
-                            Text("${"%.2f".format(item.subtotal)} $", style = MaterialTheme.typography.bodySmall)
+                            Text(YemenLocaleUtils.formatYer(item.subtotal), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     Text(
-                        "الإجمالي: ${"%.2f".format(order.totalAmount)} $",
+                        "الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
                     )
@@ -628,13 +629,13 @@ private fun VendorOrderCard(order: Order, onClick: () -> Unit) {
             }
             order.items.take(2).forEach { item ->
                 Text(
-                    text = "${item.productName} • الكمية: ${item.quantity} • ${"%.2f".format(item.unitPrice)} $",
+                    text = "${item.productName} • الكمية: ${item.quantity} • ${YemenLocaleUtils.formatYer(item.unitPrice)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SolarTextSecondary
                 )
             }
             Text(
-                text = "الإجمالي: ${"%.2f".format(order.totalAmount)} $",
+                text = "الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = SolarGreenPrimary
             )

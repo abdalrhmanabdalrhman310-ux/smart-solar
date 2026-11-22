@@ -21,7 +21,10 @@ data class SolarAssumptions(
     val singlePanelWatts: Int = 550,         // قدرة اللوح الشمسي المرجعي بالواط
     val singleBatteryAh: Int = 100,          // سعة البطارية المرجعية بالأمبير-ساعة
     val singleBatteryVoltage: Int = 48,      // جهد البطارية الواحدة
-    val inverterSafetyFactor: Double = 1.25  // معامل أمان قدرة الانفرتر
+    val inverterSafetyFactor: Double = 1.25, // معامل أمان قدرة الانفرتر
+    val panelUnitCostYer: Double = 65000.0,  // سعر تقديري استرشادي للوح الواحد (ر.ي)
+    val batteryUnitCostYer: Double = 360000.0, // سعر تقديري استرشادي للبطارية الواحدة (ر.ي)
+    val inverterPerKwCostYer: Double = 95000.0 // سعر تقديري استرشادي لكل كيلوواط انفرتر (ر.ي)
 )
 
 data class SolarDesignResult(
@@ -35,6 +38,7 @@ data class SolarDesignResult(
     val batteryCount: Int,
     val singleBatterySpecLabel: String,
     val recommendedInverterWatts: Int,
+    val estimatedTotalCostYer: Double = 0.0,
     val assumptions: SolarAssumptions
 )
 

@@ -51,6 +51,7 @@ import com.smartsolar.app.domain.model.ServerConfig
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
@@ -277,19 +278,20 @@ fun ServerSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = spec.phpFile,
+                                        text = "${spec.phpFile} (${spec.supportedMethods})",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = SolarGreenDark,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text(
-                                        text = spec.supportedMethods,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SolarTextSecondary
+                                    StatusPill(
+                                        label = if (spec.isConfirmedBySpec) "مؤكد من المواصفات" else "يحتاج مطابقة PHP",
+                                        background = if (spec.isConfirmedBySpec) SolarGreenLight else SolarAmberSoft,
+                                        foreground = if (spec.isConfirmedBySpec) SolarGreenDark else SolarAmberAccent
                                     )
                                 }
+                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "الجداول: ${spec.mysqlTables}",
+                                    text = "الجداول: ${spec.mysqlTables} | الإجراءات: ${spec.actionsSummary}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SolarTextSecondary
                                 )
@@ -299,9 +301,23 @@ fun ServerSettingsScreen(
                                     color = SolarTextPrimary
                                 )
                                 Text(
-                                    text = "ملاحظة التوافق: ${spec.requiresPhpConfirmationNote}",
+                                    text = "الحقول: ${spec.fieldsSummary}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = SolarAmberAccent
+                                    color = SolarTextSecondary
+                                )
+                                Text(
+                                    text = "الصلاحية: ${spec.authRequirement}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarTextSecondary
+                                )
+                                Text(
+                                    text = if (spec.isConfirmedBySpec) {
+                                        spec.requiresPhpConfirmationNote
+                                    } else {
+                                        "ملاحظة التوافق: ${spec.requiresPhpConfirmationNote}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (spec.isConfirmedBySpec) SolarGreenDark else SolarAmberAccent
                                 )
                                 HorizontalDivider(
                                     modifier = Modifier.padding(top = 8.dp),

@@ -204,7 +204,7 @@ fun SmartSolarRoot(container: AppContainer) {
                             val target = when {
                                 rootState.session.isAuthenticated -> resolveDashboardRoute(rootState.session)
                                 !rootState.onboardingCompleted -> Routes.WELCOME
-                                else -> Routes.AUTH
+                                else -> Routes.CLIENT_HOME
                             }
                             navController.navigate(target) {
                                 popUpTo(Routes.SPLASH) { inclusive = true }
@@ -216,6 +216,12 @@ fun SmartSolarRoot(container: AppContainer) {
                 composable(Routes.WELCOME) {
                     WelcomeScreen(
                         onStartOnboarding = { navController.navigate(Routes.ONBOARDING) },
+                        onBrowseGuest = {
+                            appSessionViewModel.completeOnboarding()
+                            navController.navigate(Routes.CLIENT_HOME) {
+                                popUpTo(Routes.WELCOME) { inclusive = true }
+                            }
+                        },
                         onGoToLogin = {
                             appSessionViewModel.completeOnboarding()
                             navController.navigate(Routes.AUTH) {
@@ -230,7 +236,7 @@ fun SmartSolarRoot(container: AppContainer) {
                     OnboardingPagerScreen(
                         onFinished = {
                             appSessionViewModel.completeOnboarding()
-                            navController.navigate(Routes.AUTH) {
+                            navController.navigate(Routes.CLIENT_HOME) {
                                 popUpTo(Routes.WELCOME) { inclusive = true }
                             }
                         }
@@ -250,7 +256,13 @@ fun SmartSolarRoot(container: AppContainer) {
                                 popUpTo(Routes.AUTH) { inclusive = true }
                             }
                         },
-                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
+                        onContinueAsGuest = {
+                            appSessionViewModel.completeOnboarding()
+                            navController.navigate(Routes.CLIENT_HOME) {
+                                popUpTo(Routes.AUTH) { inclusive = true }
+                            }
+                        }
                     )
                 }
 
@@ -298,7 +310,8 @@ fun SmartSolarRoot(container: AppContainer) {
                         onOpenEngineers = { navController.navigate(Routes.CLIENT_ENGINEERS) },
                         onOpenNotifications = { navController.navigate(Routes.CLIENT_NOTIFICATIONS) },
                         onOpenOrders = { navController.navigate(Routes.CLIENT_ORDERS) },
-                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
@@ -343,23 +356,28 @@ fun SmartSolarRoot(container: AppContainer) {
                             navController.navigate(Routes.CLIENT_ORDERS) {
                                 popUpTo(Routes.CLIENT_HOME)
                             }
-                        }
+                        },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
                 composable(Routes.CLIENT_ORDERS) {
                     ClientOrdersScreen(
+                        session = rootState.session,
                         clientViewModel = clientViewModel,
-                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
                 composable(Routes.CLIENT_CALCULATOR) {
                     SolarCalculatorScreen(
+                        session = rootState.session,
                         clientViewModel = clientViewModel,
                         onRequestInstallationWithDesign = {
                             navController.navigate(Routes.CLIENT_INSTALLATION_REQUEST)
-                        }
+                        },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
@@ -373,7 +391,8 @@ fun SmartSolarRoot(container: AppContainer) {
                             navController.navigate(Routes.CLIENT_ORDERS) {
                                 popUpTo(Routes.CLIENT_HOME)
                             }
-                        }
+                        },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
@@ -396,15 +415,18 @@ fun SmartSolarRoot(container: AppContainer) {
                             navController.navigate(Routes.CLIENT_ORDERS) {
                                 popUpTo(Routes.CLIENT_HOME)
                             }
-                        }
+                        },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
                 composable(Routes.CLIENT_NOTIFICATIONS) {
                     NotificationsScreen(
+                        session = rootState.session,
                         clientViewModel = clientViewModel,
                         onBackClick = { navController.popBackStack() },
-                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 
@@ -417,7 +439,8 @@ fun SmartSolarRoot(container: AppContainer) {
                             navController.navigate(Routes.AUTH) {
                                 popUpTo(0) { inclusive = true }
                             }
-                        }
+                        },
+                        onRequireAuth = { navController.navigate(Routes.AUTH) }
                     )
                 }
 

@@ -9,7 +9,9 @@ import com.smartsolar.app.AppContainer
 import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.repository.AuthRepository
+import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +36,7 @@ class AuthViewModel(
     }
 
     fun login(email: String, password: String, rememberSession: Boolean) {
+        if (_authResult.value is NetworkResult.Loading) return
         if (!Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
             _authResult.value = NetworkResult.Error(
                 type = NetworkErrorType.VALIDATION_ERROR,
@@ -63,10 +66,11 @@ class AuthViewModel(
         confirmPassword: String,
         address: String
     ) {
+        if (_authResult.value is NetworkResult.Loading) return
         val error = validateCommonFields(fullName, email, phone, password)
             ?: when {
                 password != confirmPassword -> "كلمة المرور وتأكيد كلمة المرور غير متطابقتين."
-                city.trim().length < 2 -> "يرجى إدخال المدينة."
+                city.trim().length < 2 -> "يرجى اختيار أو إدخال المدينة."
                 address.trim().length < 4 -> "يرجى إدخال العنوان بشكل واضح."
                 else -> null
             }
@@ -76,7 +80,7 @@ class AuthViewModel(
         }
         viewModelScope.launch {
             _authResult.value = NetworkResult.Loading
-            _authResult.value = authRepository.registerClient(fullName, email, phone, city, password, address)
+            _authResult.value = authRepository.registerCustomer(fullName, email, phone, city, password, address)
         }
     }
 
@@ -87,21 +91,25 @@ class AuthViewModel(
         phone: String,
         city: String,
         password: String,
+        confirmPassword: String,
         specialization: String,
         qualification: String,
         yearsExperienceText: String,
+        availability: EngineerAvailability = EngineerAvailability.AVAILABLE,
         bio: String,
         previousProjects: String,
         avatarUri: Uri?,
         portfolioUris: List<Uri>,
         certificateUris: List<Uri>
     ) {
-        val age = ageText.trim().toIntOrNull()
-        val years = yearsExperienceText.trim().toIntOrNull()
+        if (_authResult.value is NetworkResult.Loading) return
+        val age = YemenLocaleUtils.normalizeDigits(ageText).trim().toIntOrNull()
+        val years = YemenLocaleUtils.normalizeDigits(yearsExperienceText).trim().toIntOrNull()
         val error = validateCommonFields(fullName, email, phone, password)
             ?: when {
+                password != confirmPassword -> "كلمة المرور وتأكيد كلمة المرور غير متطابقتين."
                 age == null || age !in 18..90 -> "يرجى إدخال عمر صحيح (من 18 إلى 90 سنة)."
-                city.trim().length < 2 -> "يرجى إدخال المدينة."
+                city.trim().length < 2 -> "يرجى اختيار أو إدخال المدينة."
                 qualification.isBlank() -> "يرجى إدخال المؤهل العلمي."
                 specialization.isBlank() -> "يرجى إدخال التخصص الهندسي."
                 years == null || years < 0 -> "يرجى إدخال سنوات خبرة صحيحة."
@@ -126,6 +134,7 @@ class AuthViewModel(
                 specialization = specialization,
                 qualification = qualification,
                 yearsExperience = years ?: 0,
+                availability = availability,
                 bio = bio,
                 previousProjects = previousProjects,
                 avatarUri = avatarUri,
@@ -142,18 +151,21 @@ class AuthViewModel(
         city: String,
         storeAddress: String,
         password: String,
+        confirmPassword: String,
         storeName: String,
         businessType: String,
         storeDescription: String,
         commercialRegister: String,
-        storeLogoUri: Uri?,
+        storeAvatarUri: Uri?,
         storeImageUri: Uri?
     ) {
+        if (_authResult.value is NetworkResult.Loading) return
         val error = validateCommonFields(vendorName, email, phone, password)
             ?: when {
+                password != confirmPassword -> "كلمة المرور وتأكيد كلمة المرور غير متطابقتين."
                 storeName.trim().length < 2 -> "يرجى إدخال اسم المحل أو المؤسسة."
                 businessType.trim().length < 2 -> "يرجى إدخال نوع النشاط التجاري."
-                city.trim().length < 2 -> "يرجى إدخال المدينة."
+                city.trim().length < 2 -> "يرجى اختيار أو إدخال المدينة."
                 storeAddress.trim().length < 4 -> "يرجى إدخال عنوان المحل بشكل واضح."
                 storeDescription.trim().length < 6 -> "يرجى إدخال وصف المحل والمنتجات التي يقدمها."
                 else -> null
@@ -175,7 +187,7 @@ class AuthViewModel(
                 businessType = businessType,
                 storeDescription = storeDescription,
                 commercialRegister = commercialRegister,
-                storeLogoUri = storeLogoUri,
+                storeAvatarUri = storeAvatarUri,
                 storeImageUri = storeImageUri
             )
         }
@@ -190,7 +202,8 @@ class AuthViewModel(
         return when {
             name.trim().length < 3 -> "يرجى إدخال الاسم الكامل (3 أحرف على الأقل)."
             !Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches() -> "يرجى إدخال بريد إلكتروني صحيح."
-            phone.trim().length < 7 -> "يرجى إدخال رقم هاتف صحيح."
+            !YemenLocaleUtils.isValidYemeniPhone(phone) ->
+                "يرجى إدخال رقم هاتف يمني صحيح (مثال: 777123456 أو 967777123456)."
             password.length < 6 -> "كلمة المرور يجب أن تكون 6 أحرف على الأقل."
             else -> null
         }

@@ -83,8 +83,10 @@ import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.ErrorStateView
+import com.smartsolar.app.ui.components.GuestAuthPromptCard
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.OrderStatusBadge
@@ -118,15 +120,16 @@ fun ClientHomeScreen(
     onOpenEngineers: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenOrders: () -> Unit,
-    onOpenServerSettings: () -> Unit
+    onOpenServerSettings: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val productsState by clientViewModel.productsState.collectAsState()
     val ordersState by clientViewModel.ordersState.collectAsState()
     val notificationsState by clientViewModel.notificationsState.collectAsState()
     val unreadCount = (notificationsState as? NetworkResult.Success)?.data?.count { !it.isRead } ?: 0
 
-    LaunchedEffect(Unit) {
-        clientViewModel.loadHomeData()
+    LaunchedEffect(session.isAuthenticated) {
+        clientViewModel.loadHomeData(isAuthenticated = session.isAuthenticated)
     }
 
     LazyColumn(
@@ -145,7 +148,11 @@ fun ClientHomeScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "مرحباً بك، ${session.fullName.ifBlank { "عميلنا العزيز" }}",
+                        text = if (session.isAuthenticated) {
+                            "مرحباً بك، ${session.fullName.ifBlank { "عميلنا العزيز" }}"
+                        } else {
+                            "أهلاً بك في Smart Solar"
+                        },
                         style = MaterialTheme.typography.headlineMedium,
                         color = SolarTextPrimary
                     )
@@ -190,6 +197,39 @@ fun ClientHomeScreen(
                                 contentDescription = "سلة المشتريات",
                                 tint = SolarTextPrimary
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!session.isAuthenticated) {
+            item {
+                SolarCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تتصفح المنصة كزائر",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SolarGreenDark
+                            )
+                            Text(
+                                text = "سجّل الدخول لحفظ تصاميمك وإرسال الطلبات ومتابعتها.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SolarTextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onRequireAuth,
+                            modifier = Modifier.testTag("home_guest_login_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                        ) {
+                            Text("تسجيل الدخول")
                         }
                     }
                 }
@@ -351,44 +391,46 @@ fun ClientHomeScreen(
             }
         }
 
-        // Recent Orders
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "آخر الطلبات",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = SolarTextPrimary
-                )
-                TextButton(onClick = onOpenOrders) {
-                    Text("جميع الطلبات", color = SolarGreenDark)
+        // Recent Orders (authenticated users only)
+        if (session.isAuthenticated) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "آخر الطلبات",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = SolarTextPrimary
+                    )
+                    TextButton(onClick = onOpenOrders) {
+                        Text("جميع الطلبات", color = SolarGreenDark)
+                    }
                 }
             }
-        }
 
-        when (val oState = ordersState) {
-            NetworkResult.Loading -> item { LoadingStateView("جاري جلب آخر الطلبات...") }
-            is NetworkResult.Error -> item {
-                InlineResultBanner(message = oState.arabicMessage, isSuccess = false)
-            }
-            is NetworkResult.Success -> {
-                val recent = oState.data.take(3)
-                if (recent.isEmpty()) {
-                    item {
-                        SolarCard(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "لا توجد طلبات شراء مسجلة حتى الآن.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SolarTextSecondary
-                            )
+            when (val oState = ordersState) {
+                NetworkResult.Loading -> item { LoadingStateView("جاري جلب آخر الطلبات...") }
+                is NetworkResult.Error -> item {
+                    InlineResultBanner(message = oState.arabicMessage, isSuccess = false)
+                }
+                is NetworkResult.Success -> {
+                    val recent = oState.data.take(3)
+                    if (recent.isEmpty()) {
+                        item {
+                            SolarCard(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "لا توجد طلبات شراء مسجلة حتى الآن.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SolarTextSecondary
+                                )
+                            }
                         }
-                    }
-                } else {
-                    items(recent, key = { it.id }) { order ->
-                        OrderSummaryCard(order = order, onClick = onOpenOrders)
+                    } else {
+                        items(recent, key = { it.id }) { order ->
+                            OrderSummaryCard(order = order, onClick = onOpenOrders)
+                        }
                     }
                 }
             }
@@ -473,7 +515,7 @@ private fun ProductCompactCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${"%.2f".format(product.price)} $",
+                    text = YemenLocaleUtils.formatYer(product.price),
                     style = MaterialTheme.typography.titleSmall,
                     color = SolarGreenPrimary,
                     fontWeight = FontWeight.Bold
@@ -664,7 +706,7 @@ private fun ProductListCard(
                 ) {
                     Column {
                         Text(
-                            text = "${"%.2f".format(product.price)} $",
+                            text = YemenLocaleUtils.formatYer(product.price),
                             style = MaterialTheme.typography.titleMedium,
                             color = SolarGreenPrimary,
                             fontWeight = FontWeight.Bold
@@ -790,7 +832,7 @@ fun ProductDetailsScreen(
                             )
                         }
                         Text(
-                            text = "${"%.2f".format(product.price)} $",
+                            text = YemenLocaleUtils.formatYer(product.price),
                             style = MaterialTheme.typography.headlineMedium,
                             color = SolarGreenPrimary,
                             fontWeight = FontWeight.Bold
@@ -932,12 +974,12 @@ fun CartScreen(
                                         color = SolarTextPrimary
                                     )
                                     Text(
-                                        text = "سعر الوحدة: ${"%.2f".format(item.unitPrice)} $",
+                                        text = "سعر الوحدة: ${YemenLocaleUtils.formatYer(item.unitPrice)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SolarTextSecondary
                                     )
                                     Text(
-                                        text = "الإجمالي: ${"%.2f".format(item.lineTotal)} $",
+                                        text = "الإجمالي: ${YemenLocaleUtils.formatYer(item.lineTotal)}",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = SolarGreenPrimary
                                     )
@@ -980,7 +1022,7 @@ fun CartScreen(
                         ) {
                             Text("الإجمالي الكلي:", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "${"%.2f".format(total)} $",
+                                text = YemenLocaleUtils.formatYer(total),
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = SolarGreenPrimary,
                                 fontWeight = FontWeight.Bold
@@ -1015,7 +1057,8 @@ fun CheckoutScreen(
     session: UserSession,
     clientViewModel: ClientViewModel,
     onBackClick: () -> Unit,
-    onOrderPlaced: () -> Unit
+    onOrderPlaced: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val cartItems by clientViewModel.cartItems.collectAsState()
     val checkoutState by clientViewModel.checkoutState.collectAsState()
@@ -1032,6 +1075,21 @@ fun CheckoutScreen(
             SmartSolarTopBar(title = "إتمام الطلب", onBackClick = onBackClick)
         }
     ) { innerPadding ->
+        if (!session.isAuthenticated) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                GuestAuthPromptCard(
+                    title = "سجّل الدخول لإتمام الشراء",
+                    subtitle = "تحتاج إلى تسجيل الدخول بحساب عميل لإرسال الطلب ومتابعة الشحن والتوصيل.",
+                    onLoginClick = onRequireAuth
+                )
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1064,7 +1122,7 @@ fun CheckoutScreen(
                                 color = SolarTextPrimary
                             )
                             Text(
-                                text = "رقم الطلب: ${order.orderNumber} | الإجمالي: ${"%.2f".format(order.totalAmount)} $",
+                                text = "رقم الطلب: ${order.orderNumber} | الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = SolarTextSecondary
                             )
@@ -1091,7 +1149,7 @@ fun CheckoutScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("${item.productName} × ${item.quantity}", style = MaterialTheme.typography.bodyMedium)
-                                Text("${"%.2f".format(item.lineTotal)} $", style = MaterialTheme.typography.bodyMedium)
+                                Text(YemenLocaleUtils.formatYer(item.lineTotal), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         HorizontalDivider(color = SolarBorderLight)
@@ -1101,7 +1159,7 @@ fun CheckoutScreen(
                         ) {
                             Text("الإجمالي النهائي", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "${"%.2f".format(total)} $",
+                                YemenLocaleUtils.formatYer(total),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = SolarGreenPrimary
                             )
@@ -1182,7 +1240,7 @@ fun OrderSummaryCard(order: Order, onClick: () -> Unit) {
                 OrderStatusBadge(status = order.status)
             }
             Text(
-                text = "عدد الأصناف: ${order.items.sumOf { it.quantity }} | الإجمالي: ${"%.2f".format(order.totalAmount)} $",
+                text = "عدد الأصناف: ${order.items.sumOf { it.quantity }} | الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = SolarTextSecondary
             )

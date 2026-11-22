@@ -24,6 +24,7 @@ import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.SolarAssumptions
 import com.smartsolar.app.domain.model.SolarDesignResult
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -123,10 +124,15 @@ class ClientViewModel(
     private val _notificationsState = MutableStateFlow<NetworkResult<List<AppNotification>>>(NetworkResult.Loading)
     val notificationsState: StateFlow<NetworkResult<List<AppNotification>>> = _notificationsState.asStateFlow()
 
-    fun loadHomeData() {
+    fun loadHomeData(isAuthenticated: Boolean = true) {
         loadProducts()
-        loadOrders()
-        loadNotifications()
+        if (isAuthenticated) {
+            loadOrders()
+            loadNotifications()
+        } else {
+            _ordersState.value = NetworkResult.Success(emptyList())
+            _notificationsState.value = NetworkResult.Success(emptyList())
+        }
     }
 
     fun loadProducts(
@@ -236,10 +242,10 @@ class ClientViewModel(
             )
             return
         }
-        if (phone.trim().length < 7) {
+        if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
             _checkoutState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
-                "يرجى إدخال رقم هاتف صحيح للتواصل."
+                "يرجى إدخال رقم هاتف يمني صحيح للتواصل (مثال: 777123456)."
             )
             return
         }
@@ -252,6 +258,7 @@ class ClientViewModel(
             return
         }
 
+        val normalizedPhone = YemenLocaleUtils.cleanPhone(phone)
         viewModelScope.launch {
             _checkoutState.value = NetworkResult.Loading
             // Re-verify live stock with PHP server before submitting order
@@ -261,7 +268,7 @@ class ClientViewModel(
                     return@launch
                 }
                 is NetworkResult.Success -> {
-                    val orderRes = catalogRepository.createOrder(shippingAddress, phone, notes, stockCheck.data)
+                    val orderRes = catalogRepository.createOrder(shippingAddress, normalizedPhone, notes, stockCheck.data)
                     if (orderRes is NetworkResult.Success) {
                         sessionPreferences.saveCartItems(emptyList())
                         loadOrders()
@@ -379,6 +386,9 @@ class ClientViewModel(
     }
 
     fun selectEngineerForRequest(engineer: EngineerProfile?) {
+        if (engineer != null && engineer.availability != EngineerAvailability.AVAILABLE) {
+            return
+        }
         _selectedEngineerForRequest.value = engineer
     }
 

@@ -43,6 +43,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -460,3 +464,120 @@ fun RatingStarsDisplay(
         )
     }
 }
+
+@Composable
+fun YemeniCitySelectorField(
+    city: String,
+    onCityChanged: (String) -> Unit,
+    label: String = "المدينة / المحافظة",
+    modifier: Modifier = Modifier,
+    inputTestTag: String = "city_input"
+) {
+    var expanded by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val governorates = com.smartsolar.app.domain.model.YemenLocaleUtils.YEMEN_GOVERNORATES
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        androidx.compose.material3.OutlinedTextField(
+            value = city,
+            onValueChange = onCityChanged,
+            label = { Text(label) },
+            placeholder = { Text("اختر أو اكتب اسم المدينة (مثلاً: صنعاء)") },
+            singleLine = true,
+            trailingIcon = {
+                androidx.compose.material3.TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.testTag("${inputTestTag}_dropdown_btn")
+                ) {
+                    Text(if (expanded) "إخفاء" else "المحافظات", style = MaterialTheme.typography.labelSmall)
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(inputTestTag)
+        )
+        androidx.compose.material3.DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            governorates.forEach { gov ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(gov) },
+                    onClick = {
+                        onCityChanged(gov)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun GuestAuthPromptCard(
+    title: String,
+    subtitle: String,
+    onLoginClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null
+) {
+    SolarCard(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(SolarGreenLight),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = title,
+                    tint = SolarGreenDark,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = SolarTextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = SolarTextSecondary,
+                textAlign = TextAlign.Center
+            )
+            Button(
+                onClick = onLoginClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("guest_prompt_login_button"),
+                colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("تسجيل الدخول أو إنشاء حساب", style = MaterialTheme.typography.labelLarge)
+            }
+            if (secondaryActionLabel != null && onSecondaryAction != null) {
+                OutlinedButton(
+                    onClick = onSecondaryAction,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(secondaryActionLabel)
+                }
+            }
+        }
+    }
+}
+

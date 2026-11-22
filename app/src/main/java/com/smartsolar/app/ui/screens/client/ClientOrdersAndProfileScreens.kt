@@ -65,8 +65,10 @@ import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.ErrorStateView
+import com.smartsolar.app.ui.components.GuestAuthPromptCard
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.OrderStatusBadge
@@ -75,6 +77,7 @@ import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.components.TaskStatusBadge
+import com.smartsolar.app.ui.components.YemeniCitySelectorField
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarBackground
 import com.smartsolar.app.ui.theme.SolarBorderLight
@@ -90,8 +93,10 @@ import com.smartsolar.app.ui.viewmodel.ClientViewModel
 
 @Composable
 fun ClientOrdersScreen(
+    session: UserSession,
     clientViewModel: ClientViewModel,
-    onOpenServerSettings: () -> Unit
+    onOpenServerSettings: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val ordersState by clientViewModel.ordersState.collectAsState()
     val serviceTasksState by clientViewModel.serviceTasksState.collectAsState()
@@ -102,9 +107,11 @@ fun ClientOrdersScreen(
     var inspectedOrder by remember { mutableStateOf<Order?>(null) }
     var ratingTargetTask by remember { mutableStateOf<ServiceTask?>(null) }
 
-    LaunchedEffect(Unit) {
-        clientViewModel.loadOrders()
-        clientViewModel.loadClientServiceRequests()
+    LaunchedEffect(session.isAuthenticated) {
+        if (session.isAuthenticated) {
+            clientViewModel.loadOrders()
+            clientViewModel.loadClientServiceRequests()
+        }
     }
 
     Scaffold(
@@ -113,6 +120,21 @@ fun ClientOrdersScreen(
             SmartSolarTopBar(title = "طلباتي وخدماتي")
         }
     ) { innerPadding ->
+        if (!session.isAuthenticated) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                GuestAuthPromptCard(
+                    title = "سجّل الدخول لعرض طلباتك",
+                    subtitle = "ستتمكن بعد تسجيل الدخول من متابعة طلبات الشراء وطلبات التركيب والصيانة وتقييم المهندسين.",
+                    onLoginClick = onRequireAuth
+                )
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -228,12 +250,12 @@ fun ClientOrdersScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text("${item.productName} × ${item.quantity}", style = MaterialTheme.typography.bodySmall)
-                            Text("${"%.2f".format(item.subtotal)} $", style = MaterialTheme.typography.bodySmall)
+                            Text(YemenLocaleUtils.formatYer(item.subtotal), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     Text(
-                        "الإجمالي: ${"%.2f".format(order.totalAmount)} $",
+                        "الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
                     )
@@ -382,14 +404,18 @@ private fun RateEngineerDialog(
 
 @Composable
 fun NotificationsScreen(
+    session: UserSession,
     clientViewModel: ClientViewModel,
     onBackClick: () -> Unit,
-    onOpenServerSettings: () -> Unit
+    onOpenServerSettings: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val state by clientViewModel.notificationsState.collectAsState()
 
-    LaunchedEffect(Unit) {
-        clientViewModel.loadNotifications()
+    LaunchedEffect(session.isAuthenticated) {
+        if (session.isAuthenticated) {
+            clientViewModel.loadNotifications()
+        }
     }
 
     Scaffold(
@@ -398,6 +424,21 @@ fun NotificationsScreen(
             SmartSolarTopBar(title = "الإشعارات", onBackClick = onBackClick)
         }
     ) { innerPadding ->
+        if (!session.isAuthenticated) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                GuestAuthPromptCard(
+                    title = "الإشعارات متاحة بعد تسجيل الدخول",
+                    subtitle = "سجّل الدخول لتلقي إشعارات حالة الطلبات وطلبات التركيب والصيانة.",
+                    onLoginClick = onRequireAuth
+                )
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -479,7 +520,8 @@ fun ProfileScreen(
     session: UserSession,
     appSessionViewModel: AppSessionViewModel,
     onOpenServerSettings: () -> Unit,
-    onLoggedOut: () -> Unit
+    onLoggedOut: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val actionState by appSessionViewModel.profileActionState.collectAsState()
     var isEditing by rememberSaveable { mutableStateOf(false) }
@@ -488,8 +530,10 @@ fun ProfileScreen(
     var city by rememberSaveable(session.city) { mutableStateOf(session.city) }
     var address by rememberSaveable(session.address) { mutableStateOf(session.address) }
 
-    LaunchedEffect(session.userId) {
-        appSessionViewModel.refreshProfileSilently()
+    LaunchedEffect(session.userId, session.isAuthenticated) {
+        if (session.isAuthenticated) {
+            appSessionViewModel.refreshProfileSilently()
+        }
     }
 
     LaunchedEffect(actionState) {
@@ -504,6 +548,36 @@ fun ProfileScreen(
             SmartSolarTopBar(title = "الملف الشخصي")
         }
     ) { innerPadding ->
+        if (!session.isAuthenticated) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                GuestAuthPromptCard(
+                    title = "تتصفح التطبيق كزائر",
+                    subtitle = "سجّل الدخول أو أنشئ حساباً جديداً (عميل، مهندس، أو بائع) لإدارة ملفك الشخصي وطلباتك.",
+                    onLoginClick = onRequireAuth
+                )
+                OutlinedButton(
+                    onClick = onOpenServerSettings,
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("profile_server_settings_button")
+                ) {
+                    Icon(Icons.Default.Settings, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("إعدادات خادم PHP")
+                }
+            }
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -606,11 +680,11 @@ fun ProfileScreen(
                                 label = { Text("رقم الهاتف") },
                                 modifier = Modifier.fillMaxWidth().testTag("profile_phone_input")
                             )
-                            OutlinedTextField(
-                                value = city,
-                                onValueChange = { city = it },
-                                label = { Text("المدينة") },
-                                modifier = Modifier.fillMaxWidth().testTag("profile_city_input")
+                            YemeniCitySelectorField(
+                                city = city,
+                                onCityChanged = { city = it },
+                                label = "المدينة / المحافظة",
+                                inputTestTag = "profile_city_input"
                             )
                             OutlinedTextField(
                                 value = address,

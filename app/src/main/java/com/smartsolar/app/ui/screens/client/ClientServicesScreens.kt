@@ -68,6 +68,7 @@ import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.EngineerAvailabilityBadge
 import com.smartsolar.app.ui.components.ErrorStateView
+import com.smartsolar.app.ui.components.GuestAuthPromptCard
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.RatingStarsDisplay
@@ -89,7 +90,8 @@ fun InstallationRequestScreen(
     clientViewModel: ClientViewModel,
     onSelectEngineer: () -> Unit,
     onBackClick: () -> Unit,
-    onOpenOrders: () -> Unit
+    onOpenOrders: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val selectedEngineer by clientViewModel.selectedEngineerForRequest.collectAsState()
     val draftSystemDetails by clientViewModel.draftInstallationSystemDetails.collectAsState()
@@ -118,11 +120,19 @@ fun InstallationRequestScreen(
                 modifier = Modifier.widthIn(max = 600.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                SolarCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("بيانات العميل", style = MaterialTheme.typography.titleMedium)
-                        Text("الاسم: ${session.fullName.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)
-                        Text("الهاتف: ${session.phone.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)
+                if (!session.isAuthenticated) {
+                    GuestAuthPromptCard(
+                        title = "يرجى تسجيل الدخول لإرسال طلب التركيب",
+                        subtitle = "يمكنك تعبئة البيانات واستعراض المهندسين، ثم تسجيل الدخول لإرسال الطلب وربطه بحسابك.",
+                        onLoginClick = onRequireAuth
+                    )
+                } else {
+                    SolarCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("بيانات العميل", style = MaterialTheme.typography.titleMedium)
+                            Text("الاسم: ${session.fullName.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)
+                            Text("الهاتف: ${session.phone.ifBlank { "-" }}", style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
 
@@ -220,12 +230,16 @@ fun InstallationRequestScreen(
                         val isLoading = submitState is NetworkResult.Loading
                         Button(
                             onClick = {
-                                clientViewModel.submitInstallationRequest(
-                                    location = location,
-                                    systemDetails = systemDetails,
-                                    description = description,
-                                    requestedDate = requestedDate
-                                )
+                                if (!session.isAuthenticated) {
+                                    onRequireAuth()
+                                } else {
+                                    clientViewModel.submitInstallationRequest(
+                                        location = location,
+                                        systemDetails = systemDetails,
+                                        description = description,
+                                        requestedDate = requestedDate
+                                    )
+                                }
                             },
                             enabled = !isLoading,
                             modifier = Modifier
@@ -237,7 +251,7 @@ fun InstallationRequestScreen(
                             if (isLoading) {
                                 CircularProgressIndicator(color = SolarWhite, modifier = Modifier.size(22.dp))
                             } else {
-                                Text("إرسال طلب التركيب")
+                                Text(if (session.isAuthenticated) "إرسال طلب التركيب" else "سجّل الدخول لإرسال الطلب")
                             }
                         }
                     }
@@ -455,13 +469,14 @@ fun EngineersScreen(
                     }
                 }
 
+                val canSelectSheetEngineer = eng.availability == EngineerAvailability.AVAILABLE
                 Button(
                     onClick = {
                         clientViewModel.selectEngineerForRequest(eng)
                         showProfileSheet = false
                         onEngineerSelectedAndReturn()
                     },
-                    enabled = eng.availability != EngineerAvailability.UNAVAILABLE,
+                    enabled = canSelectSheetEngineer,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp)
@@ -469,10 +484,10 @@ fun EngineersScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
                 ) {
                     Text(
-                        if (eng.availability == EngineerAvailability.UNAVAILABLE) {
-                            "المهندس غير متاح حالياً"
-                        } else {
-                            "اختيار هذا المهندس"
+                        when (eng.availability) {
+                            EngineerAvailability.AVAILABLE -> "اختيار هذا المهندس"
+                            EngineerAvailability.BUSY -> "المهندس مشغول حالياً"
+                            EngineerAvailability.UNAVAILABLE -> "المهندس غير متاح حالياً"
                         }
                     )
                 }
@@ -552,15 +567,24 @@ private fun EngineerCardItem(
                 ) {
                     Text("ملف المهندس")
                 }
+                val canSelectCardEngineer = engineer.availability == EngineerAvailability.AVAILABLE
                 Button(
                     onClick = onSelect,
-                    enabled = engineer.availability != EngineerAvailability.UNAVAILABLE,
-                    modifier = Modifier.weight(1f),
+                    enabled = canSelectCardEngineer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("engineer_card_select_button_${engineer.id}"),
                     colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
                 ) {
                     Icon(Icons.Default.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("اختيار")
+                    Text(
+                        when (engineer.availability) {
+                            EngineerAvailability.AVAILABLE -> "اختيار"
+                            EngineerAvailability.BUSY -> "مشغول"
+                            EngineerAvailability.UNAVAILABLE -> "غير متاح"
+                        }
+                    )
                 }
             }
         }
@@ -574,7 +598,8 @@ fun MaintenanceRequestScreen(
     clientViewModel: ClientViewModel,
     onSelectEngineer: () -> Unit,
     onBackClick: () -> Unit,
-    onOpenOrders: () -> Unit
+    onOpenOrders: () -> Unit,
+    onRequireAuth: () -> Unit = {}
 ) {
     val selectedEngineer by clientViewModel.selectedEngineerForRequest.collectAsState()
     val submitState by clientViewModel.maintenanceSubmitState.collectAsState()
@@ -611,6 +636,13 @@ fun MaintenanceRequestScreen(
                 modifier = Modifier.widthIn(max = 600.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (!session.isAuthenticated) {
+                    GuestAuthPromptCard(
+                        title = "يرجى تسجيل الدخول لإرسال طلب الصيانة",
+                        subtitle = "سجّل الدخول بحساب عميل لإرسال البلاغ ومتابعة حالة الصيانة والتقرير الفني.",
+                        onLoginClick = onRequireAuth
+                    )
+                }
                 SolarCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -734,13 +766,17 @@ fun MaintenanceRequestScreen(
                         val isLoading = submitState is NetworkResult.Loading
                         Button(
                             onClick = {
-                                clientViewModel.submitMaintenanceRequest(
-                                    systemDetails = systemDetails,
-                                    issueType = selectedIssueType,
-                                    faultDetails = faultDetails,
-                                    location = location,
-                                    requestedDate = requestedDate
-                                )
+                                if (!session.isAuthenticated) {
+                                    onRequireAuth()
+                                } else {
+                                    clientViewModel.submitMaintenanceRequest(
+                                        systemDetails = systemDetails,
+                                        issueType = selectedIssueType,
+                                        faultDetails = faultDetails,
+                                        location = location,
+                                        requestedDate = requestedDate
+                                    )
+                                }
                             },
                             enabled = !isLoading,
                             modifier = Modifier
@@ -752,7 +788,7 @@ fun MaintenanceRequestScreen(
                             if (isLoading) {
                                 CircularProgressIndicator(color = SolarWhite, modifier = Modifier.size(22.dp))
                             } else {
-                                Text("إرسال طلب الصيانة")
+                                Text(if (session.isAuthenticated) "إرسال طلب الصيانة" else "سجّل الدخول لإرسال الطلب")
                             }
                         }
                     }

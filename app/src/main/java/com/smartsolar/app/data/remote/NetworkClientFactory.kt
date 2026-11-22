@@ -3,6 +3,7 @@ package com.smartsolar.app.data.remote
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.BuildConfig
 import com.smartsolar.app.data.local.SessionPreferencesManager
 import com.smartsolar.app.data.local.StoredCookieDto
 import com.squareup.moshi.FromJson
@@ -312,7 +313,10 @@ class NetworkClientFactory(
 
     private val sessionAuthInterceptor = Interceptor { chain ->
         val token = runBlocking { sessionPreferences.getCurrentAuthToken() }
-        val requestBuilder = chain.request().newBuilder()
+        val original = chain.request()
+        val hadSessionCookie = cookieJar.loadForRequest(original.url).isNotEmpty()
+        val hasActiveAuth = token.isNotBlank() || hadSessionCookie
+        val requestBuilder = original.newBuilder()
             .header("Accept", "application/json")
         if (token.isNotBlank() && token != "php_session") {
             requestBuilder.header("Authorization", "Bearer $token")
@@ -320,7 +324,7 @@ class NetworkClientFactory(
         }
 
         val response: Response = chain.proceed(requestBuilder.build())
-        if (response.code == 401) {
+        if (response.code == 401 && hasActiveAuth) {
             _sessionExpiredEvents.tryEmit(Unit)
         }
         response
@@ -329,7 +333,7 @@ class NetworkClientFactory(
     /**
      * Normalizes common PHP JSON response shapes without touching non-JSON / error HTML bodies:
      * - Strips UTF-8 BOM if emitted by PHP files
-     * - Wraps direct array payloads `{"success": true, "data": [...]}` into `{"items": [...]}`
+     * - Wraps direct array payloads into `{"ok": true, "success": true, "data": {"items": [...]}}`
      *   for list endpoints, or promotes top-level list keys into `data`.
      */
     private val phpResponseNormalizationInterceptor = Interceptor { chain ->
@@ -356,9 +360,11 @@ class NetworkClientFactory(
     }
 
     private val loggingInterceptor = HttpLoggingInterceptor().apply {
-        level = HttpLoggingInterceptor.Level.BASIC
+        level = if (BuildConfig.DEBUG) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
         redactHeader("Authorization")
         redactHeader("X-Session-Token")
+        redactHeader("Cookie")
+        redactHeader("Set-Cookie")
     }
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -612,6 +618,7 @@ class NetworkClientFactory(
                 when (parsed) {
                     is List<*> -> genericJsonAdapter.toJson(
                         mapOf(
+                            "ok" to true,
                             "success" to true,
                             "data" to mapOf("items" to parsed)
                         )

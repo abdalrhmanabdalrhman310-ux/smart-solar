@@ -7,6 +7,7 @@ import com.smartsolar.app.data.local.SessionPreferencesManager
 import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.ApprovalStatus
+import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.UserRole
 import com.sun.net.httpserver.HttpExchange
@@ -25,6 +26,7 @@ import org.robolectric.annotation.Config
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -37,7 +39,7 @@ class PhpIntegrationFlowTest {
 
     private data class FakeUser(
         val id: Long,
-        var fullName: String,
+        var name: String,
         val email: String,
         var phone: String,
         var city: String,
@@ -45,12 +47,13 @@ class PhpIntegrationFlowTest {
         val password: String,
         val role: String,
         var approvalStatus: String,
+        var status: String = "available",
         var age: Int = 0,
         var qualification: String = "",
         var specialization: String = "",
-        var yearsExperience: Int = 0,
+        var experienceYears: Int = 0,
         var bio: String = "",
-        var previousProjects: String = "",
+        var previousWorks: String = "",
         var storeName: String = "",
         var businessType: String = "",
         var storeDescription: String = "",
@@ -62,16 +65,17 @@ class PhpIntegrationFlowTest {
     private val products = mutableListOf<JSONObject>()
     private var nextUserId = 100L
     private var nextProductId = 500L
+    private val authRequestCount = AtomicInteger(0)
 
     @Before
     fun setUp() {
-        strictFormOnlyMode = false
         app = ApplicationProvider.getApplicationContext()
         container = AppContainer(app)
         runBlocking {
             container.sessionPreferences.clearSession()
             container.sessionPreferences.resetServerConfigToDefault()
         }
+        authRequestCount.set(0)
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/solar-admin/api/") { exchange ->
             handleApiRequest(exchange)
@@ -99,59 +103,60 @@ class PhpIntegrationFlowTest {
     }
 
     @Test
-    fun `client registers with city and address logs in via PHPSESSID and updates profile`() = runBlocking {
+    fun `customer registers with official auth contract logs in via PHPSESSID and updates profile`() = runBlocking {
         container.sessionPreferences.saveServerConfig(baseUrl, 15)
 
-        val regRes = container.authRepository.registerClient(
-            fullName = "خالد منصور",
+        val regRes = container.authRepository.registerCustomer(
+            fullName = "خالد منصور الحميري",
             email = "khaled@solar.test",
-            phone = "0501234567",
-            city = "الرياض",
+            phone = "777123456",
+            city = "صنعاء",
             password = "secret123",
-            address = "حي النرجس شارع 14"
+            address = "شارع الزبيري - جولة كنتاكي"
         )
-        assertTrue("Expected success on client registration, got $regRes", regRes is NetworkResult.Success)
+        assertTrue("Expected success on customer registration, got $regRes", regRes is NetworkResult.Success)
         val session = (regRes as NetworkResult.Success).data
         assertEquals(UserRole.CLIENT, session.role)
         assertEquals(ApprovalStatus.APPROVED, session.approvalStatus)
-        assertEquals("الرياض", session.city)
-        assertEquals("حي النرجس شارع 14", session.address)
+        assertEquals("صنعاء", session.city)
+        assertEquals("شارع الزبيري - جولة كنتاكي", session.address)
         assertTrue(session.isAuthenticated)
 
-        // Subsequent profile fetch & update relies on persisted PHPSESSID cookie
+        // Subsequent profile fetch (action=me) & update (action=update_profile) rely on persisted PHPSESSID cookie
         val updateRes = container.authRepository.updateProfile(
             fullName = "خالد منصور السبيعي",
-            phone = "0559998887",
-            city = "جدة",
-            address = "حي الشاطئ"
+            phone = "+967711222333",
+            city = "عدن",
+            address = "كريتر - شارع أروى"
         )
         assertTrue(updateRes is NetworkResult.Success)
         val updated = (updateRes as NetworkResult.Success).data
         assertEquals("خالد منصور السبيعي", updated.fullName)
-        assertEquals("جدة", updated.city)
-        assertEquals("حي الشاطئ", updated.address)
+        assertEquals("عدن", updated.city)
+        assertEquals("كريتر - شارع أروى", updated.address)
 
         val refreshed = container.authRepository.refreshProfile()
         assertTrue(refreshed is NetworkResult.Success)
-        assertEquals("جدة", (refreshed as NetworkResult.Success).data.city)
+        assertEquals("عدن", (refreshed as NetworkResult.Success).data.city)
     }
 
     @Test
-    fun `engineer application saves all fields as pending blocks unapproved login and unlocks on approval`() = runBlocking {
+    fun `engineer application sends official fields blocks pending needs_completion rejected and unlocks on approval`() = runBlocking {
         container.sessionPreferences.saveServerConfig(baseUrl, 15)
 
         val regRes = container.authRepository.registerEngineer(
-            fullName = "م. طارق العتيبي",
+            fullName = "م. طارق الأهدل",
             age = 34,
             email = "tariq.eng@solar.test",
-            phone = "0512345678",
-            city = "الدمام",
+            phone = "733445566",
+            city = "تعز",
             password = "engPass123",
             specialization = "أنظمة الطاقة الهجينة",
             qualification = "بكالوريوس هندسة كهربائية",
             yearsExperience = 8,
+            availability = EngineerAvailability.BUSY,
             bio = "خبرة في تنفيذ محطات الطاقة الشمسية التجارية",
-            previousProjects = "مشروع مصنع الدمام 120 كيلوواط",
+            previousProjects = "مشروع بئر زراعي 80 كيلوواط",
             avatarUri = null,
             portfolioUris = emptyList(),
             certificateUris = emptyList()
@@ -160,9 +165,10 @@ class PhpIntegrationFlowTest {
         val pendingSession = (regRes as NetworkResult.Success).data
         assertEquals(UserRole.ENGINEER, pendingSession.role)
         assertEquals(ApprovalStatus.PENDING, pendingSession.approvalStatus)
+        assertEquals(EngineerAvailability.BUSY, pendingSession.availability)
         assertEquals(34, pendingSession.age)
-        assertEquals("الدمام", pendingSession.city)
-        assertEquals("مشروع مصنع الدمام 120 كيلوواط", pendingSession.previousProjects)
+        assertEquals("تعز", pendingSession.city)
+        assertEquals("مشروع بئر زراعي 80 كيلوواط", pendingSession.previousProjects)
 
         // Login while pending -> strictly blocked
         val pendingLogin = container.authRepository.login("tariq.eng@solar.test", "engPass123", true)
@@ -170,6 +176,15 @@ class PhpIntegrationFlowTest {
         assertEquals(
             NetworkErrorType.FORBIDDEN_OR_PENDING_APPROVAL,
             (pendingLogin as NetworkResult.Error).type
+        )
+
+        // Admin marks needs_completion -> strictly blocked
+        usersByEmail["tariq.eng@solar.test"]!!.approvalStatus = "needs_completion"
+        val incompleteLogin = container.authRepository.login("tariq.eng@solar.test", "engPass123", true)
+        assertTrue(incompleteLogin is NetworkResult.Error)
+        assertEquals(
+            NetworkErrorType.FORBIDDEN_OR_PENDING_APPROVAL,
+            (incompleteLogin as NetworkResult.Error).type
         )
 
         // Admin rejects -> strictly blocked
@@ -181,32 +196,33 @@ class PhpIntegrationFlowTest {
             (rejectedLogin as NetworkResult.Error).type
         )
 
-        // Admin approves -> allowed into Engineer dashboard
+        // Admin approves -> allowed into Engineer dashboard with availability preserved
         usersByEmail["tariq.eng@solar.test"]!!.approvalStatus = "approved"
         val approvedLogin = container.authRepository.login("tariq.eng@solar.test", "engPass123", true)
         assertTrue("Expected approved login success, got $approvedLogin", approvedLogin is NetworkResult.Success)
         val approvedSession = (approvedLogin as NetworkResult.Success).data
         assertEquals(UserRole.ENGINEER, approvedSession.role)
         assertEquals(ApprovalStatus.APPROVED, approvedSession.approvalStatus)
+        assertEquals(EngineerAvailability.BUSY, approvedSession.availability)
         assertTrue(approvedSession.isAuthenticated)
     }
 
     @Test
-    fun `vendor application saves store fields as pending blocks unapproved login and scopes vendor products`() = runBlocking {
+    fun `seller application saves store fields as pending blocks unapproved login and scopes seller products`() = runBlocking {
         container.sessionPreferences.saveServerConfig(baseUrl, 15)
 
         val regRes = container.authRepository.registerVendor(
             vendorName = "سعيد باوزير",
             email = "saeed.vendor@solar.test",
-            phone = "0567778889",
-            city = "الرياض",
-            storeAddress = "طريق الملك فهد - مبنى 22",
+            phone = "780112233",
+            city = "المكلا - حضرموت",
+            storeAddress = "شارع الستين - مبنى 22",
             password = "vendorPass123",
             storeName = "متجر النخبة للطاقة",
             businessType = "ألواح وبطاريات ليثيوم",
             storeDescription = "موزع معتمد لألواح الطاقة والانفرترات",
             commercialRegister = "1010456789",
-            storeLogoUri = null,
+            storeAvatarUri = null,
             storeImageUri = null
         )
         assertTrue(regRes is NetworkResult.Success)
@@ -214,7 +230,8 @@ class PhpIntegrationFlowTest {
         assertEquals(UserRole.VENDOR, pendingVendor.role)
         assertEquals(ApprovalStatus.PENDING, pendingVendor.approvalStatus)
         assertEquals("ألواح وبطاريات ليثيوم", pendingVendor.businessType)
-        assertEquals("الرياض", pendingVendor.city)
+        assertEquals("المكلا - حضرموت", pendingVendor.city)
+        assertEquals("شارع الستين - مبنى 22", pendingVendor.address)
 
         // Blocked while pending
         val pendingLogin = container.authRepository.login("saeed.vendor@solar.test", "vendorPass123", true)
@@ -237,7 +254,7 @@ class PhpIntegrationFlowTest {
             name = "لوح شمسي 580 واط",
             description = "لوح مونو كريستال عالي الكفاءة",
             category = ProductCategory.SOLAR_PANELS,
-            price = 210.0,
+            price = 85000.0,
             stock = 15,
             imageUri = null
         )
@@ -251,45 +268,36 @@ class PhpIntegrationFlowTest {
     }
 
     @Test
-    fun `surfaces real PHP 400 error message and retries as form POST when PHP reads $_POST only`() = runBlocking {
+    fun `surfaces real PHP 400 error message immediately with single request and zero fallback retries`() = runBlocking {
         container.sessionPreferences.saveServerConfig(baseUrl, 15)
 
-        // 1. Duplicate email HTTP 400 error body must surface PHP's exact Arabic message
-        val firstReg = container.authRepository.registerClient(
+        val firstReg = container.authRepository.registerCustomer(
             fullName = "أحمد صالح",
             email = "dup@solar.test",
-            phone = "0500001111",
-            city = "الرياض",
+            phone = "770001111",
+            city = "صنعاء",
             password = "secret123",
-            address = "حي الملقا"
+            address = "حي حدة"
         )
         assertTrue(firstReg is NetworkResult.Success)
 
-        val dupReg = container.authRepository.registerClient(
+        val beforeDupCalls = authRequestCount.get()
+        val dupReg = container.authRepository.registerCustomer(
             fullName = "أحمد صالح",
             email = "dup@solar.test",
-            phone = "0500001111",
-            city = "الرياض",
+            phone = "770001111",
+            city = "صنعاء",
             password = "secret123",
-            address = "حي الملقا"
+            address = "حي حدة"
         )
+        val afterDupCalls = authRequestCount.get()
+
         assertTrue(dupReg is NetworkResult.Error)
         val dupErr = dupReg as NetworkResult.Error
         assertEquals(NetworkErrorType.VALIDATION_ERROR, dupErr.type)
         assertTrue("Expected PHP 400 message in ${dupErr.arabicMessage}", dupErr.arabicMessage.contains("البريد الإلكتروني مسجل مسبقاً"))
-
-        // 2. Server rejecting application/json (requiring $_POST form-urlencoded) triggers automatic form fallback
-        strictFormOnlyMode = true
-        val formReg = container.authRepository.registerClient(
-            fullName = "سلمان الحربي",
-            email = "salman.form@solar.test",
-            phone = "0502223334",
-            city = "مكة",
-            password = "secret123",
-            address = "العزيزية"
-        )
-        assertTrue("Expected form-POST fallback success, got $formReg", formReg is NetworkResult.Success)
-        assertEquals("سلمان الحربي", (formReg as NetworkResult.Success).data.fullName)
+        // Strictly 1 HTTP call for register_customer — no blind action/form retries
+        assertEquals(1, afterDupCalls - beforeDupCalls)
     }
 
     private fun handleApiRequest(exchange: HttpExchange) {
@@ -300,9 +308,12 @@ class PhpIntegrationFlowTest {
         val cookieId = parseSessionCookie(exchange.requestHeaders.getFirst("Cookie"))
 
         val (statusCode, jsonResponse, newCookieId) = when {
-            path.endsWith("auth.php") -> handleAuth(query, contentType, rawBody, cookieId)
+            path.endsWith("auth.php") -> {
+                authRequestCount.incrementAndGet()
+                handleAuth(query, contentType, rawBody, cookieId)
+            }
             path.endsWith("products.php") -> handleProducts(query, contentType, rawBody, cookieId)
-            else -> Triple(404, JSONObject().put("success", false).put("message", "Not found"), null)
+            else -> Triple(404, JSONObject().put("ok", false).put("message", "Not found"), null)
         }
 
         if (newCookieId != null) {
@@ -314,175 +325,151 @@ class PhpIntegrationFlowTest {
         exchange.responseBody.use { it.write(bytes) }
     }
 
-    private var strictFormOnlyMode = false
-
     private fun handleAuth(
         query: String,
         contentType: String,
         rawBody: String,
         cookieId: String?
     ): Triple<Int, JSONObject, String?> {
-        val action = Regex("(?:^|&)action=([^&]+)").find(query)?.groupValues?.get(1) ?: ""
-        if (action.isBlank()) {
-            return Triple(400, JSONObject().put("success", false).put("message", "Missing action query parameter"), null)
-        }
+        val queryAction = Regex("(?:^|&)action=([^&]+)").find(query)?.groupValues?.get(1) ?: ""
+
         return when {
-            action == "profile" -> {
+            queryAction == "me" -> {
                 val user = cookieId?.let { sessionsByCookie[it] }
-                    ?: return Triple(401, JSONObject().put("success", false).put("session_expired", true), null)
-                Triple(200, JSONObject().put("success", true).put("data", JSONObject().put("user", user.toJson())), null)
+                    ?: return Triple(401, JSONObject().put("ok", false).put("session_expired", true), null)
+                Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("user", user.toJson())), null)
             }
-            query.contains("action=update_profile") -> {
-                val user = cookieId?.let { sessionsByCookie[it] }
-                    ?: return Triple(401, JSONObject().put("success", false).put("session_expired", true), null)
-                val body = JSONObject(rawBody)
-                user.fullName = body.optString("full_name", user.fullName)
-                user.phone = body.optString("phone", user.phone)
-                user.city = body.optString("city", user.city)
-                user.address = body.optString("address", user.address)
-                Triple(
-                    200,
-                    JSONObject().put("success", true).put("message", "تم التحديث").put("data", JSONObject().put("user", user.toJson())),
-                    null
-                )
+            queryAction == "logout" -> {
+                if (cookieId != null) sessionsByCookie.remove(cookieId)
+                Triple(200, JSONObject().put("ok", true).put("message", "تم تسجيل الخروج"), null)
             }
             contentType.contains("multipart/form-data", ignoreCase = true) -> {
                 val fields = parseMultipartTextFields(contentType, rawBody)
-                val role = fields["role"] ?: "engineer"
-                val email = fields["email"] ?: ""
-                val user = FakeUser(
-                    id = ++nextUserId,
-                    fullName = fields["full_name"] ?: "",
-                    email = email,
-                    phone = fields["phone"] ?: "",
-                    city = fields["city"] ?: "",
-                    address = fields["store_address"] ?: fields["address"] ?: "",
-                    password = fields["password"] ?: "",
-                    role = role,
-                    approvalStatus = "pending",
-                    age = fields["age"]?.toIntOrNull() ?: 0,
-                    qualification = fields["qualification"] ?: "",
-                    specialization = fields["specialization"] ?: "",
-                    yearsExperience = fields["years_experience"]?.toIntOrNull() ?: 0,
-                    bio = fields["bio"] ?: "",
-                    previousProjects = fields["previous_projects"] ?: "",
-                    storeName = fields["store_name"] ?: "",
-                    businessType = fields["business_type"] ?: "",
-                    storeDescription = fields["store_description"] ?: "",
-                    commercialRegister = fields["commercial_register"] ?: ""
-                )
-                usersByEmail[email] = user
-                Triple(
-                    200,
-                    JSONObject()
-                        .put("success", true)
-                        .put("requiresApproval", true)
-                        .put("message", "تم استلام الطلب وهو قيد المراجعة")
-                        .put("data", JSONObject().put("requiresApproval", true).put("user", user.toJson())),
-                    null
-                )
-            }
-            contentType.contains("application/x-www-form-urlencoded", ignoreCase = true) -> {
-                val fields = rawBody.split("&").mapNotNull { pair ->
-                    val idx = pair.indexOf("=")
-                    if (idx == -1) null
-                    else java.net.URLDecoder.decode(pair.substring(0, idx), "UTF-8") to
-                        java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
-                }.toMap()
+                val action = fields["action"] ?: queryAction
+                val email = fields["email"].orEmpty()
+                if (usersByEmail.containsKey(email)) {
+                    return Triple(400, JSONObject().put("ok", false).put("message", "البريد الإلكتروني مسجل مسبقاً"), null)
+                }
                 when (action) {
-                    "register" -> {
-                        val email = fields["email"].orEmpty()
-                        if (usersByEmail.containsKey(email)) {
-                            return Triple(400, JSONObject().put("success", false).put("message", "البريد الإلكتروني مسجل مسبقاً"), null)
-                        }
+                    "register_engineer" -> {
                         val user = FakeUser(
                             id = ++nextUserId,
-                            fullName = fields["full_name"].orEmpty(),
+                            name = fields["name"] ?: "",
                             email = email,
-                            phone = fields["phone"].orEmpty(),
-                            city = fields["city"].orEmpty(),
-                            address = fields["address"].orEmpty(),
-                            password = fields["password"].orEmpty(),
-                            role = fields["role"] ?: "client",
-                            approvalStatus = "approved"
+                            phone = fields["phone"] ?: "",
+                            city = fields["city"] ?: "",
+                            address = "",
+                            password = fields["password"] ?: "",
+                            role = "engineer",
+                            approvalStatus = "pending",
+                            status = fields["status"] ?: "available",
+                            age = fields["age"]?.toIntOrNull() ?: 0,
+                            qualification = fields["qualification"] ?: "",
+                            specialization = fields["specialization"] ?: "",
+                            experienceYears = fields["experience_years"]?.toIntOrNull() ?: 0,
+                            bio = fields["bio"] ?: "",
+                            previousWorks = fields["previous_works"] ?: ""
                         )
                         usersByEmail[email] = user
-                        Triple(200, JSONObject().put("success", true).put("message", "تم إنشاء الحساب").put("data", JSONObject().put("user", user.toJson())), null)
+                        Triple(
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("requiresApproval", true)
+                                .put("message", "تم استلام طلب المهندس وهو قيد المراجعة")
+                                .put("data", JSONObject().put("requiresApproval", true).put("user", user.toJson())),
+                            null
+                        )
                     }
-                    "login" -> {
-                        val user = usersByEmail[fields["email"].orEmpty()]
-                        if (user == null || user.password != fields["password"]) {
-                            return Triple(400, JSONObject().put("success", false).put("message", "بيانات الدخول غير صحيحة"), null)
-                        }
-                        val sid = "sess_${user.id}"
-                        sessionsByCookie[sid] = user
-                        Triple(200, JSONObject().put("success", true).put("data", JSONObject().put("user", user.toJson())), sid)
+                    "register_seller" -> {
+                        val user = FakeUser(
+                            id = ++nextUserId,
+                            name = fields["name"] ?: "",
+                            email = email,
+                            phone = fields["phone"] ?: "",
+                            city = fields["city"] ?: "",
+                            address = fields["address"] ?: "",
+                            password = fields["password"] ?: "",
+                            role = "seller",
+                            approvalStatus = "pending",
+                            storeName = fields["store_name"] ?: "",
+                            businessType = fields["business_type"] ?: "",
+                            storeDescription = fields["store_description"] ?: "",
+                            commercialRegister = fields["commercial_register"] ?: ""
+                        )
+                        usersByEmail[email] = user
+                        Triple(
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("requiresApproval", true)
+                                .put("message", "تم استلام طلب البائع وهو قيد المراجعة")
+                                .put("data", JSONObject().put("requiresApproval", true).put("user", user.toJson())),
+                            null
+                        )
                     }
-                    else -> Triple(400, JSONObject().put("success", false).put("message", "Unsupported form action"), null)
+                    else -> Triple(400, JSONObject().put("ok", false).put("message", "الإجراء المطلوب غير مدعوم"), null)
                 }
             }
             else -> {
-                if (strictFormOnlyMode) {
-                    return Triple(400, JSONObject().put("success", false).put("message", "Required POST fields are missing"), null)
-                }
-                val body = JSONObject(rawBody)
-                val effectiveAction = body.optString("action", action)
+                val body = JSONObject(rawBody.ifBlank { "{}" })
+                val effectiveAction = body.optString("action", queryAction)
                 when (effectiveAction) {
                     "update_profile" -> {
                         val user = cookieId?.let { sessionsByCookie[it] }
-                            ?: return Triple(401, JSONObject().put("success", false).put("session_expired", true), null)
-                        user.fullName = body.optString("full_name", user.fullName)
+                            ?: return Triple(401, JSONObject().put("ok", false).put("session_expired", true), null)
+                        user.name = body.optString("name", user.name)
                         user.phone = body.optString("phone", user.phone)
                         user.city = body.optString("city", user.city)
                         user.address = body.optString("address", user.address)
                         Triple(
                             200,
-                            JSONObject().put("success", true).put("message", "تم التحديث").put("data", JSONObject().put("user", user.toJson())),
+                            JSONObject().put("ok", true).put("message", "تم التحديث").put("data", JSONObject().put("user", user.toJson())),
                             null
                         )
                     }
-                    "register" -> {
+                    "register_customer" -> {
                         val email = body.optString("email")
                         if (usersByEmail.containsKey(email)) {
-                            return Triple(400, JSONObject().put("success", false).put("message", "البريد الإلكتروني مسجل مسبقاً"), null)
+                            return Triple(400, JSONObject().put("ok", false).put("message", "البريد الإلكتروني مسجل مسبقاً"), null)
                         }
                         val user = FakeUser(
                             id = ++nextUserId,
-                            fullName = body.optString("full_name"),
+                            name = body.optString("name"),
                             email = email,
                             phone = body.optString("phone"),
                             city = body.optString("city"),
                             address = body.optString("address"),
                             password = body.optString("password"),
-                            role = body.optString("role", "client"),
+                            role = "customer",
                             approvalStatus = "approved"
                         )
                         usersByEmail[email] = user
-                        // Simulate PHP saving in users table without returning token -> triggers auto-login
+                        // Simulate PHP saving in users table without returning token -> triggers single auto-login
                         Triple(
                             200,
-                            JSONObject().put("success", true).put("message", "تم إنشاء الحساب").put("data", JSONObject().put("user", user.toJson())),
+                            JSONObject().put("ok", true).put("message", "تم إنشاء الحساب").put("data", JSONObject().put("user", user.toJson())),
                             null
                         )
                     }
-                    else -> {
+                    "login" -> {
                         val email = body.optString("email")
                         val password = body.optString("password")
                         val user = usersByEmail[email]
                         if (user == null || user.password != password) {
-                            return Triple(200, JSONObject().put("success", false).put("message", "بيانات الدخول غير صحيحة"), null)
+                            return Triple(400, JSONObject().put("ok", false).put("message", "بيانات الدخول غير صحيحة"), null)
                         }
-                        // Simulate PHP setting PHPSESSID cookie without JWT token (classic PHP session auth!)
                         val sid = "sess_${user.id}"
                         sessionsByCookie[sid] = user
                         Triple(
                             200,
                             JSONObject()
-                                .put("success", true)
+                                .put("ok", true)
                                 .put("data", JSONObject().put("user", user.toJson())),
                             sid
                         )
                     }
+                    else -> Triple(400, JSONObject().put("ok", false).put("message", "الإجراء المطلوب غير مدعوم"), null)
                 }
             }
         }
@@ -497,7 +484,7 @@ class PhpIntegrationFlowTest {
         val user = cookieId?.let { sessionsByCookie[it] }
         return if (contentType.contains("multipart/form-data", ignoreCase = true)) {
             if (user == null) {
-                return Triple(401, JSONObject().put("success", false).put("session_expired", true), null)
+                return Triple(401, JSONObject().put("ok", false).put("session_expired", true), null)
             }
             val fields = parseMultipartTextFields(contentType, rawBody)
             val product = JSONObject()
@@ -510,7 +497,7 @@ class PhpIntegrationFlowTest {
                 .put("stock", fields["stock"] ?: "0")
                 .put("is_featured", "1")
             products.add(product)
-            Triple(200, JSONObject().put("success", true).put("data", product), null)
+            Triple(200, JSONObject().put("ok", true).put("data", product), null)
         } else {
             val vendorIdFilter = Regex("(?:^|&)vendor_id=([^&]+)").find(query)?.groupValues?.get(1)
             val arr = JSONArray()
@@ -520,7 +507,7 @@ class PhpIntegrationFlowTest {
                 products
             }
             matching.forEach { arr.put(it) }
-            Triple(200, JSONObject().put("success", true).put("data", JSONObject().put("products", arr)), null)
+            Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("products", arr)), null)
         }
     }
 
@@ -548,19 +535,20 @@ class PhpIntegrationFlowTest {
 
     private fun FakeUser.toJson(): JSONObject = JSONObject()
         .put("id", id.toString())
-        .put("full_name", fullName)
+        .put("name", name)
         .put("email", email)
         .put("phone", phone)
         .put("city", city)
         .put("address", address)
         .put("role", role)
         .put("approval_status", approvalStatus)
+        .put("status", status)
         .put("age", age.toString())
         .put("qualification", qualification)
         .put("specialization", specialization)
-        .put("years_experience", yearsExperience.toString())
+        .put("experience_years", experienceYears.toString())
         .put("bio", bio)
-        .put("previous_projects", previousProjects)
+        .put("previous_works", previousWorks)
         .put("store_name", storeName)
         .put("business_type", businessType)
         .put("store_description", storeDescription)

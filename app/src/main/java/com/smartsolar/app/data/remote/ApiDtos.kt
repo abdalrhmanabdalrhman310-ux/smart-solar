@@ -3,6 +3,7 @@ package com.smartsolar.app.data.remote
 import com.squareup.moshi.Json
 
 data class ApiBaseResponse<T>(
+    val ok: Boolean? = null,
     val success: Boolean? = null,
     val status: String? = null,
     val message: String? = null,
@@ -14,6 +15,7 @@ data class ApiBaseResponse<T>(
 ) {
     fun isOperationSuccess(): Boolean {
         if (sessionExpired == true) return false
+        if (ok != null) return ok
         if (success != null) return success
         val st = status?.trim()?.lowercase()
         return st == "success" || st == "ok" || st == "1" || st == "true"
@@ -29,8 +31,8 @@ data class ApiBaseResponse<T>(
 data class AuthUserDto(
     val id: Long? = null,
     @Json(name = "user_id") val userId: Long? = null,
-    @Json(name = "full_name") val fullName: String? = null,
     val name: String? = null,
+    @Json(name = "full_name") val fullName: String? = null,
     val email: String? = null,
     val phone: String? = null,
     val city: String? = null,
@@ -47,8 +49,10 @@ data class AuthUserDto(
     val age: Int? = null,
     val specialization: String? = null,
     val qualification: String? = null,
+    @Json(name = "experience_years") val experienceYears: Int? = null,
     @Json(name = "years_experience") val yearsExperience: Int? = null,
     val bio: String? = null,
+    @Json(name = "previous_works") val previousWorks: String? = null,
     @Json(name = "previous_projects") val previousProjects: String? = null,
     val availability: String? = null,
     @Json(name = "store_name") val storeName: String? = null,
@@ -66,11 +70,10 @@ data class AuthPayloadDto(
     val status: String? = null,
     val requiresApproval: Boolean? = null,
     @Json(name = "requires_approval") val requiresApprovalSnake: Boolean? = null,
-    // Flat fallback fields if auth.php returns user columns directly inside data
     val id: Long? = null,
     @Json(name = "user_id") val userId: Long? = null,
-    @Json(name = "full_name") val fullName: String? = null,
     val name: String? = null,
+    @Json(name = "full_name") val fullName: String? = null,
     val email: String? = null,
     val phone: String? = null,
     val city: String? = null,
@@ -83,8 +86,10 @@ data class AuthPayloadDto(
     val age: Int? = null,
     val specialization: String? = null,
     val qualification: String? = null,
+    @Json(name = "experience_years") val experienceYears: Int? = null,
     @Json(name = "years_experience") val yearsExperience: Int? = null,
     val bio: String? = null,
+    @Json(name = "previous_works") val previousWorks: String? = null,
     @Json(name = "previous_projects") val previousProjects: String? = null,
     val availability: String? = null,
     @Json(name = "store_name") val storeName: String? = null,
@@ -96,12 +101,19 @@ data class AuthPayloadDto(
 ) {
     fun resolvedUser(): AuthUserDto? {
         if (user != null) return user
-        if (id != null || userId != null || !email.isNullOrBlank() || !fullName.isNullOrBlank() || !role.isNullOrBlank()) {
+        if (
+            id != null ||
+            userId != null ||
+            !email.isNullOrBlank() ||
+            !name.isNullOrBlank() ||
+            !fullName.isNullOrBlank() ||
+            !role.isNullOrBlank()
+        ) {
             return AuthUserDto(
                 id = id,
                 userId = userId,
-                fullName = fullName,
                 name = name,
+                fullName = fullName,
                 email = email,
                 phone = phone,
                 city = city,
@@ -110,7 +122,7 @@ data class AuthPayloadDto(
                 avatar = avatar,
                 avatarUrl = avatarUrl,
                 role = role,
-                approvalStatus = approvalStatus ?: status,
+                approvalStatus = approvalStatus,
                 status = status,
                 isApproved = isApproved,
                 requiresApproval = requiresApproval ?: requiresApprovalSnake,
@@ -118,8 +130,10 @@ data class AuthPayloadDto(
                 age = age,
                 specialization = specialization,
                 qualification = qualification,
+                experienceYears = experienceYears,
                 yearsExperience = yearsExperience,
                 bio = bio,
+                previousWorks = previousWorks,
                 previousProjects = previousProjects,
                 availability = availability,
                 storeName = storeName,
@@ -135,28 +149,24 @@ data class AuthPayloadDto(
 }
 
 data class LoginRequestDto(
-    val action: String = "login",
+    val action: String = PhpEndpointContract.ACTION_LOGIN,
     val email: String,
     val password: String
 )
 
-data class RegisterClientRequestDto(
-    val action: String = "register",
-    val role: String = "client",
-    @Json(name = "full_name") val fullName: String,
-    val name: String = fullName,
+data class RegisterCustomerRequestDto(
+    val action: String = PhpEndpointContract.ACTION_REGISTER_CUSTOMER,
+    val name: String,
     val email: String,
     val phone: String,
     val city: String,
-    val password: String,
-    @Json(name = "confirm_password") val confirmPassword: String = password,
-    @Json(name = "password_confirmation") val passwordConfirmation: String = password,
-    val address: String
+    val address: String,
+    val password: String
 )
 
 data class UpdateProfileRequestDto(
-    val action: String = "update_profile",
-    @Json(name = "full_name") val fullName: String,
+    val action: String = PhpEndpointContract.ACTION_UPDATE_PROFILE,
+    val name: String,
     val phone: String,
     val city: String,
     val address: String
@@ -233,16 +243,18 @@ data class CreateOrderItemRequestDto(
 data class EngineerDto(
     val id: Long = 0L,
     @Json(name = "user_id") val userId: Long? = null,
-    @Json(name = "full_name") val fullName: String? = null,
     val name: String? = null,
+    @Json(name = "full_name") val fullName: String? = null,
     val email: String? = null,
     val phone: String? = null,
     val city: String? = null,
     val age: Int? = null,
     val specialization: String? = null,
     val qualification: String? = null,
+    @Json(name = "experience_years") val experienceYears: Int? = null,
     @Json(name = "years_experience") val yearsExperience: Int? = null,
     val bio: String? = null,
+    @Json(name = "previous_works") val previousWorks: String? = null,
     @Json(name = "previous_projects") val previousProjects: String? = null,
     @Json(name = "avatar_url") val avatarUrl: String? = null,
     val avatar: String? = null,
@@ -251,7 +263,8 @@ data class EngineerDto(
     @Json(name = "average_rating") val averageRating: Double? = null,
     val rating: Double? = null,
     @Json(name = "ratings_count") val ratingsCount: Int? = null,
-    val availability: String? = null
+    val availability: String? = null,
+    val status: String? = null
 )
 
 data class EngineersPayloadDto(

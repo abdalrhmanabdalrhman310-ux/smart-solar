@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.calculator.SolarSystemCalculator
+import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
@@ -76,9 +78,11 @@ import com.smartsolar.app.ui.viewmodel.ClientViewModel
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SolarCalculatorScreen(
+    session: UserSession = UserSession(userId = 1L, token = "guest_compat"),
     clientViewModel: ClientViewModel,
     onRequestInstallationWithDesign: () -> Unit,
-    onBackClick: (() -> Unit)? = null
+    onBackClick: (() -> Unit)? = null,
+    onRequireAuth: () -> Unit = {}
 ) {
     val appliances by clientViewModel.appliances.collectAsState()
     val assumptions by clientViewModel.assumptions.collectAsState()
@@ -96,6 +100,8 @@ fun SolarCalculatorScreen(
     var efficiencyPctInput by rememberSaveable(assumptions.systemEfficiency) { mutableStateOf((assumptions.systemEfficiency * 100).toInt().toString()) }
     var dodPctInput by rememberSaveable(assumptions.batteryDepthOfDischarge) { mutableStateOf((assumptions.batteryDepthOfDischarge * 100).toInt().toString()) }
     var panelWattsInput by rememberSaveable(assumptions.singlePanelWatts) { mutableStateOf(assumptions.singlePanelWatts.toString()) }
+    var panelCostYerInput by rememberSaveable(assumptions.panelUnitCostYer) { mutableStateOf(assumptions.panelUnitCostYer.toInt().toString()) }
+    var batteryCostYerInput by rememberSaveable(assumptions.batteryUnitCostYer) { mutableStateOf(assumptions.batteryUnitCostYer.toInt().toString()) }
 
     Scaffold(
         containerColor = SolarBackground,
@@ -326,18 +332,38 @@ fun SolarCalculatorScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = panelCostYerInput,
+                                    onValueChange = { panelCostYerInput = it },
+                                    label = { Text("سعر اللوح التقديري (ر.ي)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = batteryCostYerInput,
+                                    onValueChange = { batteryCostYerInput = it },
+                                    label = { Text("سعر البطارية التقديري (ر.ي)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             Button(
                                 onClick = {
                                     val sh = sunHoursInput.toDoubleOrNull() ?: assumptions.peakSunHours
                                     val eff = ((efficiencyPctInput.toDoubleOrNull() ?: 78.0) / 100.0).coerceIn(0.4, 0.98)
                                     val dod = ((dodPctInput.toDoubleOrNull() ?: 80.0) / 100.0).coerceIn(0.2, 0.95)
                                     val pw = panelWattsInput.toIntOrNull() ?: assumptions.singlePanelWatts
+                                    val pc = panelCostYerInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: assumptions.panelUnitCostYer
+                                    val bc = batteryCostYerInput.toDoubleOrNull()?.coerceAtLeast(0.0) ?: assumptions.batteryUnitCostYer
                                     clientViewModel.updateAssumptions(
                                         assumptions.copy(
                                             peakSunHours = sh,
                                             systemEfficiency = eff,
                                             batteryDepthOfDischarge = dod,
-                                            singlePanelWatts = pw
+                                            singlePanelWatts = pw,
+                                            panelUnitCostYer = pc,
+                                            batteryUnitCostYer = bc
                                         )
                                     )
                                     showAssumptionsEditor = false
@@ -365,6 +391,10 @@ fun SolarCalculatorScreen(
                         )
                         CalcMetricRow("عدد البطاريات المقترح", "${result.batteryCount} بطارية (${result.singleBatterySpecLabel})")
                         CalcMetricRow("قدرة الانفرتر المناسبة", "${result.recommendedInverterWatts} واط")
+                        CalcMetricRow(
+                            "تكلفة تقديرية استرشادية (ر.ي)",
+                            YemenLocaleUtils.formatYer(result.estimatedTotalCostYer)
+                        )
 
                         // Mandatory Engineering Non-Guarantee Disclaimer
                         Surface(
@@ -378,7 +408,7 @@ fun SolarCalculatorScreen(
                                 Icon(Icons.Default.Info, contentDescription = null, tint = SolarAmberAccent, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "تنبيه هندسي: هذه الأرقام تقديرية استرشادية مبنية على الافتراضات الموضحة أعلاه، ولا تُعد مواصفات نهائية مضمونة إلا بعد المعاينة الهندسية الميدانية لموقع التركيب.",
+                                    text = "تنبيه هندسي: هذه الأرقام والتكلفة التقديرية استرشادية مبنية على الافتراضات الموضحة أعلاه، ولا تُعد مواصفات نهائية مضمونة إلا بعد المعاينة الهندسية الميدانية لموقع التركيب.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SolarTextPrimary
                                 )
@@ -404,7 +434,13 @@ fun SolarCalculatorScreen(
                         val isSaving = saveState is NetworkResult.Loading
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
-                                onClick = { clientViewModel.saveSolarDesign(designTitle) },
+                                onClick = {
+                                    if (!session.isAuthenticated) {
+                                        onRequireAuth()
+                                    } else {
+                                        clientViewModel.saveSolarDesign(designTitle)
+                                    }
+                                },
                                 enabled = !isSaving,
                                 modifier = Modifier
                                     .weight(1f)
@@ -417,7 +453,7 @@ fun SolarCalculatorScreen(
                                 } else {
                                     Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("حفظ التصميم")
+                                    Text(if (session.isAuthenticated) "حفظ التصميم" else "سجّل للحفظ")
                                 }
                             }
 

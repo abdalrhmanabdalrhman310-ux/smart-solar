@@ -10,6 +10,7 @@ enum class UserRole(val apiValue: String, val arabicLabel: String) {
             return when (value?.trim()?.lowercase()) {
                 "engineer", "مهندس" -> ENGINEER
                 "vendor", "seller", "بائع" -> VENDOR
+                "client", "customer", "عميل" -> CLIENT
                 else -> CLIENT
             }
         }
@@ -18,14 +19,28 @@ enum class UserRole(val apiValue: String, val arabicLabel: String) {
 
 enum class ApprovalStatus(val apiValue: String, val arabicLabel: String) {
     APPROVED("approved", "مفعل ومعتمد"),
-    PENDING("pending", "بانتظار موافقة الإدارة"),
+    PENDING("pending", "قيد المراجعة"),
+    NEEDS_COMPLETION("needs_completion", "يحتاج إلى استكمال البيانات"),
     REJECTED("rejected", "مرفوض");
 
     companion object {
+        private val knownApprovalValues = setOf(
+            "approved", "active", "accepted", "1", "true",
+            "pending", "waiting", "under_review", "0", "false", "inactive",
+            "needs_completion", "incomplete", "needs_info",
+            "rejected", "blocked", "suspended", "denied"
+        )
+
+        fun isKnownApprovalValue(value: String?): Boolean {
+            val normalized = value?.trim()?.lowercase() ?: return false
+            return normalized in knownApprovalValues
+        }
+
         fun fromApi(value: String?): ApprovalStatus {
             return when (value?.trim()?.lowercase()) {
-                "pending", "waiting", "0", "false", "inactive" -> PENDING
-                "rejected", "blocked", "suspended" -> REJECTED
+                "pending", "waiting", "under_review", "0", "false", "inactive", "قيد المراجعة" -> PENDING
+                "needs_completion", "incomplete", "needs_info", "يحتاج إلى استكمال البيانات" -> NEEDS_COMPLETION
+                "rejected", "blocked", "suspended", "denied", "مرفوض" -> REJECTED
                 else -> APPROVED
             }
         }

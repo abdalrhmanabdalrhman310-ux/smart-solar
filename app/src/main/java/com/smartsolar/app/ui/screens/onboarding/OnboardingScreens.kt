@@ -158,6 +158,7 @@ fun SplashScreen(
 @Composable
 fun WelcomeScreen(
     onStartOnboarding: () -> Unit,
+    onBrowseGuest: () -> Unit,
     onGoToLogin: () -> Unit,
     onOpenServerSettings: () -> Unit
 ) {
@@ -279,17 +280,29 @@ fun WelcomeScreen(
                 Text("جولة تعريفية في المميزات", style = MaterialTheme.typography.labelLarge)
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             OutlinedButton(
+                onClick = onBrowseGuest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("welcome_guest_browse_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("تصفح المنصة مباشرة", style = MaterialTheme.typography.labelLarge)
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            TextButton(
                 onClick = onGoToLogin,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("welcome_login_button"),
-                shape = RoundedCornerShape(14.dp)
+                    .height(48.dp)
+                    .testTag("welcome_login_button")
             ) {
-                Text("تسجيل الدخول أو إنشاء حساب", style = MaterialTheme.typography.labelLarge)
+                Text("تسجيل الدخول أو إنشاء حساب", color = SolarGreenDark, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -471,7 +484,7 @@ fun OnboardingPagerScreen(
             shape = RoundedCornerShape(14.dp)
         ) {
             Text(
-                text = if (isLastPage) "البدء" else "التالي",
+                text = if (isLastPage) "ابدأ الاستخدام" else "التالي",
                 style = MaterialTheme.typography.labelLarge
             )
         }
@@ -485,6 +498,7 @@ fun PendingApprovalScreen(
     onLogout: () -> Unit
 ) {
     val isRejected = session.approvalStatus == ApprovalStatus.REJECTED
+    val isNeedsCompletion = session.approvalStatus == ApprovalStatus.NEEDS_COMPLETION
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -514,7 +528,11 @@ fun PendingApprovalScreen(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = if (isRejected) "تم رفض طلب الانضمام" else "حالة الطلب: قيد المراجعة",
+                    text = when {
+                        isRejected -> "تم رفض طلب الانضمام"
+                        isNeedsCompletion -> "حسابك يحتاج إلى استكمال البيانات"
+                        else -> "حالة الطلب: قيد المراجعة"
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     color = SolarTextPrimary,
                     textAlign = TextAlign.Center
@@ -525,7 +543,11 @@ fun PendingApprovalScreen(
                     shape = RoundedCornerShape(50)
                 ) {
                     Text(
-                        text = if (isRejected) "حساب مرفوض" else "بانتظار موافقة مدير النظام",
+                        text = when {
+                            isRejected -> "حساب مرفوض"
+                            isNeedsCompletion -> "يحتاج إلى استكمال البيانات"
+                            else -> "بانتظار موافقة مدير النظام"
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = SolarTextPrimary,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -533,10 +555,13 @@ fun PendingApprovalScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = if (isRejected) {
-                        "نأسف، لم تتم الموافقة على تفعيل حساب (${session.role.arabicLabel}) من قبل إدارة المنصة."
-                    } else {
-                        "مرحباً ${session.fullName.ifBlank { session.email }}! تم إرسال وحفظ طلب تسجيلك بصفتك (${session.role.arabicLabel}) وهو قيد المراجعة حالياً. لا يمكن الدخول إلى لوحة التحكم قبل موافقة مدير النظام."
+                    text = when {
+                        isRejected ->
+                            "نأسف، لم تتم الموافقة على تفعيل حساب (${session.role.arabicLabel}) من قبل إدارة المنصة."
+                        isNeedsCompletion ->
+                            "مرحباً ${session.fullName.ifBlank { session.email }}! يرجى التواصل مع الإدارة أو مراجعة البيانات والمرفقات المطلوبة لحساب (${session.role.arabicLabel}) قبل التفعيل."
+                        else ->
+                            "مرحباً ${session.fullName.ifBlank { session.email }}! تم إرسال وحفظ طلب تسجيلك بصفتك (${session.role.arabicLabel}) وهو قيد المراجعة حالياً. لا يمكن الدخول إلى لوحة التحكم قبل موافقة مدير النظام."
                     },
                     style = MaterialTheme.typography.bodyLarge,
                     color = SolarTextSecondary,

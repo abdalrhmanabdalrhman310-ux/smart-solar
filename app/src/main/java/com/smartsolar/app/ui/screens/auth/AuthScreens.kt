@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkResult
+import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ServerConfig
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.ui.components.InlineResultBanner
@@ -75,6 +78,7 @@ import com.smartsolar.app.ui.components.MultiAttachmentPickerField
 import com.smartsolar.app.ui.components.MultiImagePickerField
 import com.smartsolar.app.ui.components.SingleImagePickerField
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.YemeniCitySelectorField
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
@@ -94,7 +98,8 @@ fun AuthScreen(
     sessionExpiredBanner: String?,
     onDismissSessionExpiredBanner: () -> Unit,
     onAuthSuccess: (UserSession) -> Unit,
-    onOpenServerSettings: () -> Unit
+    onOpenServerSettings: () -> Unit,
+    onContinueAsGuest: (() -> Unit)? = null
 ) {
     var activeTab by rememberSaveable { mutableStateOf(AuthModeTab.LOGIN) }
     val authResult by authViewModel.authResult.collectAsState()
@@ -146,15 +151,25 @@ fun AuthScreen(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onOpenServerSettings,
-                    modifier = Modifier.testTag("auth_server_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "إعدادات خادم PHP",
-                        tint = SolarGreenDark
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onContinueAsGuest != null) {
+                        TextButton(
+                            onClick = onContinueAsGuest,
+                            modifier = Modifier.testTag("auth_browse_guest_button")
+                        ) {
+                            Text("تصفح كزائر", color = SolarGreenDark)
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenServerSettings,
+                        modifier = Modifier.testTag("auth_server_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "إعدادات خادم PHP",
+                            tint = SolarGreenDark
+                        )
+                    }
                 }
             }
 
@@ -254,17 +269,44 @@ fun AuthScreen(
                         )
                         AuthModeTab.ENGINEER_REGISTER -> EngineerRegisterForm(
                             isLoading = isLoading,
-                            onSubmit = { name, age, email, phone, city, pass, spec, qual, years, bio, projects, avatar, portfolio, certs ->
+                            onSubmit = { name, age, email, phone, city, pass, confirmPass, spec, qual, years, avail, bio, projects, avatar, portfolio, certs ->
                                 authViewModel.registerEngineer(
-                                    name, age, email, phone, city, pass, spec, qual, years, bio, projects, avatar, portfolio, certs
+                                    fullName = name,
+                                    ageText = age,
+                                    email = email,
+                                    phone = phone,
+                                    city = city,
+                                    password = pass,
+                                    confirmPassword = confirmPass,
+                                    specialization = spec,
+                                    qualification = qual,
+                                    yearsExperienceText = years,
+                                    availability = avail,
+                                    bio = bio,
+                                    previousProjects = projects,
+                                    avatarUri = avatar,
+                                    portfolioUris = portfolio,
+                                    certificateUris = certs
                                 )
                             }
                         )
                         AuthModeTab.VENDOR_REGISTER -> VendorRegisterForm(
                             isLoading = isLoading,
-                            onSubmit = { vendorName, email, phone, city, storeAddress, pass, storeName, businessType, storeDesc, commReg, logo, storeImg ->
+                            onSubmit = { vendorName, email, phone, city, storeAddress, pass, confirmPass, storeName, businessType, storeDesc, commReg, avatar, storeImg ->
                                 authViewModel.registerVendor(
-                                    vendorName, email, phone, city, storeAddress, pass, storeName, businessType, storeDesc, commReg, logo, storeImg
+                                    vendorName = vendorName,
+                                    email = email,
+                                    phone = phone,
+                                    city = city,
+                                    storeAddress = storeAddress,
+                                    password = pass,
+                                    confirmPassword = confirmPass,
+                                    storeName = storeName,
+                                    businessType = businessType,
+                                    storeDescription = storeDesc,
+                                    commercialRegister = commReg,
+                                    storeAvatarUri = avatar,
+                                    storeImageUri = storeImg
                                 )
                             }
                         )
@@ -397,19 +439,17 @@ private fun ClientRegisterForm(
     OutlinedTextField(
         value = phone,
         onValueChange = { phone = it },
-        label = { Text("رقم الهاتف") },
+        label = { Text("رقم الهاتف اليمني (مثال: 777123456)") },
         leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("client_reg_phone_input")
     )
-    OutlinedTextField(
-        value = city,
-        onValueChange = { city = it },
-        label = { Text("المدينة") },
-        leadingIcon = { Icon(Icons.Default.LocationCity, contentDescription = null) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().testTag("client_reg_city_input")
+    YemeniCitySelectorField(
+        city = city,
+        onCityChanged = { city = it },
+        label = "المدينة / المحافظة",
+        inputTestTag = "client_reg_city_input"
     )
     OutlinedTextField(
         value = address,
@@ -464,10 +504,15 @@ private fun ClientRegisterForm(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EngineerRegisterForm(
     isLoading: Boolean,
-    onSubmit: (String, String, String, String, String, String, String, String, String, String, String, Uri?, List<Uri>, List<Uri>) -> Unit
+    onSubmit: (
+        String, String, String, String, String, String, String,
+        String, String, String, EngineerAvailability, String, String,
+        Uri?, List<Uri>, List<Uri>
+    ) -> Unit
 ) {
     var fullName by rememberSaveable { mutableStateOf("") }
     var age by rememberSaveable { mutableStateOf("") }
@@ -475,9 +520,12 @@ private fun EngineerRegisterForm(
     var phone by rememberSaveable { mutableStateOf("") }
     var city by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var specialization by rememberSaveable { mutableStateOf("") }
     var qualification by rememberSaveable { mutableStateOf("") }
     var yearsExperience by rememberSaveable { mutableStateOf("") }
+    var selectedAvailability by rememberSaveable { mutableStateOf(EngineerAvailability.AVAILABLE) }
     var bio by rememberSaveable { mutableStateOf("") }
     var previousProjects by rememberSaveable { mutableStateOf("") }
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
@@ -512,7 +560,7 @@ private fun EngineerRegisterForm(
     OutlinedTextField(
         value = phone,
         onValueChange = { phone = it },
-        label = { Text("رقم الهاتف") },
+        label = { Text("رقم الهاتف اليمني (مثال: 777123456)") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("eng_reg_phone_input")
@@ -525,20 +573,37 @@ private fun EngineerRegisterForm(
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("eng_reg_email_input")
     )
-    OutlinedTextField(
-        value = city,
-        onValueChange = { city = it },
-        label = { Text("المدينة") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().testTag("eng_reg_city_input")
+    YemeniCitySelectorField(
+        city = city,
+        onCityChanged = { city = it },
+        label = "المدينة / المحافظة",
+        inputTestTag = "eng_reg_city_input"
     )
     OutlinedTextField(
         value = password,
         onValueChange = { password = it },
         label = { Text("كلمة المرور") },
-        visualTransformation = PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { showPassword = !showPassword }) {
+                Icon(
+                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                )
+            }
+        },
+        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("eng_reg_password_input")
+    )
+    OutlinedTextField(
+        value = confirmPassword,
+        onValueChange = { confirmPassword = it },
+        label = { Text("تأكيد كلمة المرور") },
+        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("eng_reg_confirm_password_input")
     )
     OutlinedTextField(
         value = qualification,
@@ -562,6 +627,26 @@ private fun EngineerRegisterForm(
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("eng_reg_years_input")
     )
+
+    Text("حالة التوفر المبدئية", style = MaterialTheme.typography.titleSmall)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        EngineerAvailability.entries.forEach { avail ->
+            FilterChip(
+                selected = selectedAvailability == avail,
+                onClick = { selectedAvailability = avail },
+                label = { Text(avail.arabicLabel) },
+                modifier = Modifier.testTag("eng_reg_status_${avail.apiValue}"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = SolarGreenPrimary,
+                    selectedLabelColor = SolarWhite
+                )
+            )
+        }
+    }
+
     OutlinedTextField(
         value = bio,
         onValueChange = { bio = it },
@@ -599,8 +684,9 @@ private fun EngineerRegisterForm(
     Button(
         onClick = {
             onSubmit(
-                fullName, age, email, phone, city, password, specialization,
-                qualification, yearsExperience, bio, previousProjects, avatarUri, portfolioUris, certificateUris
+                fullName, age, email, phone, city, password, confirmPassword, specialization,
+                qualification, yearsExperience, selectedAvailability, bio, previousProjects,
+                avatarUri, portfolioUris, certificateUris
             )
         },
         enabled = !isLoading,
@@ -621,7 +707,10 @@ private fun EngineerRegisterForm(
 @Composable
 private fun VendorRegisterForm(
     isLoading: Boolean,
-    onSubmit: (String, String, String, String, String, String, String, String, String, String, Uri?, Uri?) -> Unit
+    onSubmit: (
+        String, String, String, String, String, String, String,
+        String, String, String, String, Uri?, Uri?
+    ) -> Unit
 ) {
     var vendorName by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
@@ -629,11 +718,13 @@ private fun VendorRegisterForm(
     var city by rememberSaveable { mutableStateOf("") }
     var storeAddress by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+    var showPassword by rememberSaveable { mutableStateOf(false) }
     var storeName by rememberSaveable { mutableStateOf("") }
     var businessType by rememberSaveable { mutableStateOf("") }
     var storeDescription by rememberSaveable { mutableStateOf("") }
     var commercialRegister by rememberSaveable { mutableStateOf("") }
-    var storeLogoUri by remember { mutableStateOf<Uri?>(null) }
+    var storeAvatarUri by remember { mutableStateOf<Uri?>(null) }
     var storeImageUri by remember { mutableStateOf<Uri?>(null) }
 
     Text(
@@ -657,7 +748,7 @@ private fun VendorRegisterForm(
     OutlinedTextField(
         value = phone,
         onValueChange = { phone = it },
-        label = { Text("رقم الهاتف") },
+        label = { Text("رقم الهاتف اليمني (مثال: 777123456)") },
         leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         singleLine = true,
@@ -687,13 +778,11 @@ private fun VendorRegisterForm(
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("vendor_reg_business_type_input")
     )
-    OutlinedTextField(
-        value = city,
-        onValueChange = { city = it },
-        label = { Text("المدينة") },
-        leadingIcon = { Icon(Icons.Default.LocationCity, contentDescription = null) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().testTag("vendor_reg_city_input")
+    YemeniCitySelectorField(
+        city = city,
+        onCityChanged = { city = it },
+        label = "المدينة / المحافظة",
+        inputTestTag = "vendor_reg_city_input"
     )
     OutlinedTextField(
         value = storeAddress,
@@ -722,9 +811,28 @@ private fun VendorRegisterForm(
         onValueChange = { password = it },
         label = { Text("كلمة المرور") },
         leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-        visualTransformation = PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { showPassword = !showPassword }) {
+                Icon(
+                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                )
+            }
+        },
+        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("vendor_reg_password_input")
+    )
+    OutlinedTextField(
+        value = confirmPassword,
+        onValueChange = { confirmPassword = it },
+        label = { Text("تأكيد كلمة المرور") },
+        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("vendor_reg_confirm_password_input")
     )
 
     SingleImagePickerField(
@@ -734,17 +842,17 @@ private fun VendorRegisterForm(
         testTag = "vendor_reg_image_picker"
     )
     SingleImagePickerField(
-        label = "شعار المحل (إن وجد)",
-        selectedUri = storeLogoUri,
-        onImageSelected = { storeLogoUri = it },
+        label = "شعار المحل / الصورة الشخصية (إن وجد)",
+        selectedUri = storeAvatarUri,
+        onImageSelected = { storeAvatarUri = it },
         testTag = "vendor_reg_logo_picker"
     )
 
     Button(
         onClick = {
             onSubmit(
-                vendorName, email, phone, city, storeAddress, password, storeName,
-                businessType, storeDescription, commercialRegister, storeLogoUri, storeImageUri
+                vendorName, email, phone, city, storeAddress, password, confirmPassword,
+                storeName, businessType, storeDescription, commercialRegister, storeAvatarUri, storeImageUri
             )
         },
         enabled = !isLoading,

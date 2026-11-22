@@ -509,22 +509,22 @@ class ServicesRepository(
         return EngineerProfile(
             id = id,
             userId = userId ?: id,
-            fullName = fullName ?: name ?: "مهندس طاقة شمسية",
+            fullName = name?.takeIf { it.isNotBlank() } ?: fullName?.takeIf { it.isNotBlank() } ?: "مهندس طاقة شمسية",
             email = email.orEmpty(),
             phone = phone.orEmpty(),
             city = city.orEmpty(),
             age = age ?: 0,
             specialization = specialization ?: "أنظمة الطاقة الشمسية",
             qualification = qualification.orEmpty(),
-            yearsOfExperience = yearsExperience ?: 0,
+            yearsOfExperience = experienceYears ?: yearsExperience ?: 0,
             bio = bio.orEmpty(),
-            previousProjects = previousProjects.orEmpty(),
+            previousProjects = previousWorks?.takeIf { it.isNotBlank() } ?: previousProjects.orEmpty(),
             avatarUrl = networkFactory.resolveAssetUrl(avatarUrl ?: avatar),
             portfolioImages = portfolioImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
             certificateImages = certificateImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
             averageRating = averageRating ?: rating ?: 0.0,
             ratingsCount = ratingsCount ?: 0,
-            availability = EngineerAvailability.fromApi(availability)
+            availability = EngineerAvailability.fromApi(availability ?: status)
         )
     }
 

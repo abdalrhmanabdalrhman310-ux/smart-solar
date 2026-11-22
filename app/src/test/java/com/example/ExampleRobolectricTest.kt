@@ -45,6 +45,7 @@ class ExampleRobolectricTest {
             SmartSolarTheme {
                 WelcomeScreen(
                     onStartOnboarding = { explored = true },
+                    onBrowseGuest = {},
                     onGoToLogin = { loginClicked = true },
                     onOpenServerSettings = { serverClicked = true }
                 )

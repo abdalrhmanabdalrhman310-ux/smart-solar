@@ -12,12 +12,13 @@ import com.smartsolar.app.data.remote.NetworkClientFactory
 import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.remote.PhpEndpointContract
-import com.smartsolar.app.data.remote.RegisterClientRequestDto
+import com.smartsolar.app.data.remote.RegisterCustomerRequestDto
 import com.smartsolar.app.data.remote.UpdateProfileRequestDto
 import com.smartsolar.app.domain.model.ApprovalStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.UserRole
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MultipartBody
 
@@ -33,16 +34,8 @@ class AuthRepository(
         password: String,
         rememberSession: Boolean
     ): NetworkResult<UserSession> {
-        var result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
             api.login(LoginRequestDto(email = email.trim(), password = password))
-        }
-        if (result is NetworkResult.Error && shouldRetryAsFormPost(result)) {
-            val fallback = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-                api.loginForm(email = email.trim(), password = password)
-            }
-            if (fallback is NetworkResult.Success || (fallback is NetworkResult.Error && fallback.arabicMessage.isNotBlank())) {
-                result = fallback
-            }
         }
         return when (result) {
             is NetworkResult.Success -> mapAuthResponse(
@@ -55,7 +48,7 @@ class AuthRepository(
         }
     }
 
-    suspend fun registerClient(
+    suspend fun registerCustomer(
         fullName: String,
         email: String,
         phone: String,
@@ -65,57 +58,21 @@ class AuthRepository(
     ): NetworkResult<UserSession> {
         val trimmedName = fullName.trim()
         val trimmedEmail = email.trim()
-        val trimmedPhone = phone.trim()
+        val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
         val trimmedCity = city.trim()
         val trimmedAddress = address.trim()
 
-        var result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-            api.registerClient(
-                RegisterClientRequestDto(
-                    fullName = trimmedName,
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+            api.registerCustomer(
+                RegisterCustomerRequestDto(
+                    name = trimmedName,
                     email = trimmedEmail,
-                    phone = trimmedPhone,
+                    phone = cleanedPhone,
                     city = trimmedCity,
-                    password = password,
-                    address = trimmedAddress
+                    address = trimmedAddress,
+                    password = password
                 )
             )
-        }
-        if (result is NetworkResult.Error && result.type == NetworkErrorType.VALIDATION_ERROR) {
-            if (shouldRetryWithActionAlias(result)) {
-                result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-                    api.registerClient(
-                        RegisterClientRequestDto(
-                            action = "register_client",
-                            fullName = trimmedName,
-                            email = trimmedEmail,
-                            phone = trimmedPhone,
-                            city = trimmedCity,
-                            password = password,
-                            address = trimmedAddress
-                        ),
-                        actionQuery = "register_client"
-                    )
-                }
-            }
-            if (result is NetworkResult.Error && shouldRetryAsFormPost(result)) {
-                val formAction = if (shouldRetryWithActionAlias(result)) "register_client" else "register"
-                val fallback = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-                    api.registerClientForm(
-                        actionQuery = formAction,
-                        action = formAction,
-                        fullName = trimmedName,
-                        email = trimmedEmail,
-                        phone = trimmedPhone,
-                        city = trimmedCity,
-                        address = trimmedAddress,
-                        password = password
-                    )
-                }
-                if (fallback is NetworkResult.Success) {
-                    result = fallback
-                }
-            }
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -127,7 +84,7 @@ class AuthRepository(
                     allowMissingTokenOnRegister = true
                 )
                 if (mapped is NetworkResult.Success && !mapped.data.isAuthenticated) {
-                    // Registration saved in users table without returning a session token; log in right away.
+                    // Registration saved in users table without returning a session token; log in once.
                     when (val loginRes = login(trimmedEmail, password, rememberSession = true)) {
                         is NetworkResult.Success -> loginRes
                         is NetworkResult.Error -> NetworkResult.Error(
@@ -156,6 +113,7 @@ class AuthRepository(
         specialization: String,
         qualification: String,
         yearsExperience: Int,
+        availability: EngineerAvailability,
         bio: String,
         previousProjects: String,
         avatarUri: Uri?,
@@ -201,37 +159,27 @@ class AuthRepository(
             }
         }
 
-        suspend fun executeEngineerRequest(actionName: String) = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+        val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
             api.registerEngineerMultipart(
-                actionQuery = actionName,
-                action = MultipartUploadHelper.textPart(actionName),
-                role = MultipartUploadHelper.textPart("engineer"),
-                fullName = MultipartUploadHelper.textPart(fullName.trim()),
+                actionQuery = PhpEndpointContract.ACTION_REGISTER_ENGINEER,
+                action = MultipartUploadHelper.textPart(PhpEndpointContract.ACTION_REGISTER_ENGINEER),
                 name = MultipartUploadHelper.textPart(fullName.trim()),
                 age = MultipartUploadHelper.textPart(age.toString()),
+                experienceYears = MultipartUploadHelper.textPart(yearsExperience.toString()),
                 email = MultipartUploadHelper.textPart(email.trim()),
-                phone = MultipartUploadHelper.textPart(phone.trim()),
-                city = MultipartUploadHelper.textPart(city.trim()),
-                password = MultipartUploadHelper.textPart(password),
-                confirmPassword = MultipartUploadHelper.textPart(password),
-                passwordConfirmation = MultipartUploadHelper.textPart(password),
-                specialization = MultipartUploadHelper.textPart(specialization.trim()),
+                phone = MultipartUploadHelper.textPart(cleanedPhone),
                 qualification = MultipartUploadHelper.textPart(qualification.trim()),
-                yearsExperience = MultipartUploadHelper.textPart(yearsExperience.toString()),
+                specialization = MultipartUploadHelper.textPart(specialization.trim()),
+                city = MultipartUploadHelper.textPart(city.trim()),
+                status = MultipartUploadHelper.textPart(availability.apiValue),
                 bio = MultipartUploadHelper.textPart(bio.trim()),
-                previousProjects = MultipartUploadHelper.textPart(previousProjects.trim()),
+                previousWorks = MultipartUploadHelper.textPart(previousProjects.trim()),
+                password = MultipartUploadHelper.textPart(password),
                 avatar = avatarPart,
                 portfolioImages = portfolioParts,
                 certificateImages = certificateParts
             )
-        }
-
-        var result = executeEngineerRequest("register")
-        if (result is NetworkResult.Error && shouldRetryWithActionAlias(result)) {
-            val fallback = executeEngineerRequest("register_engineer")
-            if (fallback is NetworkResult.Success) {
-                result = fallback
-            }
         }
 
         return when (result) {
@@ -244,7 +192,7 @@ class AuthRepository(
                 fallbackPendingSession = UserSession(
                     fullName = fullName.trim(),
                     email = email.trim(),
-                    phone = phone.trim(),
+                    phone = cleanedPhone,
                     city = city.trim(),
                     age = age,
                     specialization = specialization.trim(),
@@ -252,6 +200,7 @@ class AuthRepository(
                     yearsOfExperience = yearsExperience,
                     bio = bio.trim(),
                     previousProjects = previousProjects.trim(),
+                    availability = availability,
                     role = UserRole.ENGINEER,
                     approvalStatus = ApprovalStatus.PENDING
                 )
@@ -272,13 +221,13 @@ class AuthRepository(
         businessType: String,
         storeDescription: String,
         commercialRegister: String,
-        storeLogoUri: Uri?,
+        storeAvatarUri: Uri?,
         storeImageUri: Uri?
     ): NetworkResult<UserSession> {
-        var logoPart: MultipartBody.Part? = null
-        if (storeLogoUri != null) {
-            when (val prepared = MultipartUploadHelper.prepareImagePart(context, storeLogoUri, "store_logo")) {
-                is MultipartUploadHelper.PreparedPart.Valid -> logoPart = prepared.part
+        var avatarPart: MultipartBody.Part? = null
+        if (storeAvatarUri != null) {
+            when (val prepared = MultipartUploadHelper.prepareImagePart(context, storeAvatarUri, "avatar")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> avatarPart = prepared.part
                 is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
                     type = NetworkErrorType.VALIDATION_ERROR,
                     arabicMessage = prepared.arabicReason,
@@ -301,36 +250,24 @@ class AuthRepository(
             }
         }
 
-        suspend fun executeVendorRequest(actionName: String) = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-            api.registerVendorMultipart(
-                actionQuery = actionName,
-                action = MultipartUploadHelper.textPart(actionName),
-                role = MultipartUploadHelper.textPart("vendor"),
-                fullName = MultipartUploadHelper.textPart(vendorName.trim()),
+        val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+            api.registerSellerMultipart(
+                actionQuery = PhpEndpointContract.ACTION_REGISTER_SELLER,
+                action = MultipartUploadHelper.textPart(PhpEndpointContract.ACTION_REGISTER_SELLER),
                 name = MultipartUploadHelper.textPart(vendorName.trim()),
-                email = MultipartUploadHelper.textPart(email.trim()),
-                phone = MultipartUploadHelper.textPart(phone.trim()),
-                city = MultipartUploadHelper.textPart(city.trim()),
-                address = MultipartUploadHelper.textPart(storeAddress.trim()),
-                storeAddress = MultipartUploadHelper.textPart(storeAddress.trim()),
-                password = MultipartUploadHelper.textPart(password),
-                confirmPassword = MultipartUploadHelper.textPart(password),
-                passwordConfirmation = MultipartUploadHelper.textPart(password),
                 storeName = MultipartUploadHelper.textPart(storeName.trim()),
                 businessType = MultipartUploadHelper.textPart(businessType.trim()),
-                storeDescription = MultipartUploadHelper.textPart(storeDescription.trim()),
                 commercialRegister = MultipartUploadHelper.textPart(commercialRegister.trim()),
-                storeLogo = logoPart,
+                email = MultipartUploadHelper.textPart(email.trim()),
+                phone = MultipartUploadHelper.textPart(cleanedPhone),
+                city = MultipartUploadHelper.textPart(city.trim()),
+                address = MultipartUploadHelper.textPart(storeAddress.trim()),
+                storeDescription = MultipartUploadHelper.textPart(storeDescription.trim()),
+                password = MultipartUploadHelper.textPart(password),
+                avatar = avatarPart,
                 storeImage = storeImgPart
             )
-        }
-
-        var result = executeVendorRequest("register")
-        if (result is NetworkResult.Error && shouldRetryWithActionAlias(result)) {
-            val fallback = executeVendorRequest("register_vendor")
-            if (fallback is NetworkResult.Success) {
-                result = fallback
-            }
         }
 
         return when (result) {
@@ -343,7 +280,7 @@ class AuthRepository(
                 fallbackPendingSession = UserSession(
                     fullName = vendorName.trim(),
                     email = email.trim(),
-                    phone = phone.trim(),
+                    phone = cleanedPhone,
                     city = city.trim(),
                     address = storeAddress.trim(),
                     storeName = storeName.trim(),
@@ -362,7 +299,7 @@ class AuthRepository(
     suspend fun refreshProfile(): NetworkResult<UserSession> {
         val current = sessionPreferences.getCurrentSession()
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-            api.fetchProfile()
+            api.fetchMe()
         }
         return when (result) {
             is NetworkResult.Success -> mapAuthResponse(
@@ -384,28 +321,16 @@ class AuthRepository(
         address: String
     ): NetworkResult<UserSession> {
         val current = sessionPreferences.getCurrentSession()
-        var result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+        val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
             api.updateProfile(
                 UpdateProfileRequestDto(
-                    fullName = fullName.trim(),
-                    phone = phone.trim(),
+                    name = fullName.trim(),
+                    phone = cleanedPhone,
                     city = city.trim(),
                     address = address.trim()
                 )
             )
-        }
-        if (result is NetworkResult.Error && shouldRetryAsFormPost(result)) {
-            val fallback = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-                api.updateProfileForm(
-                    fullName = fullName.trim(),
-                    phone = phone.trim(),
-                    city = city.trim(),
-                    address = address.trim()
-                )
-            }
-            if (fallback is NetworkResult.Success) {
-                result = fallback
-            }
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -429,7 +354,7 @@ class AuthRepository(
                 } else {
                     val updatedSession = current.copy(
                         fullName = fullName.trim(),
-                        phone = phone.trim(),
+                        phone = cleanedPhone,
                         city = city.trim(),
                         address = address.trim()
                     )
@@ -443,28 +368,6 @@ class AuthRepository(
             is NetworkResult.Error -> result
             NetworkResult.Loading -> NetworkResult.Loading
         }
-    }
-
-    private fun shouldRetryAsFormPost(error: NetworkResult.Error): Boolean {
-        if (error.type != NetworkErrorType.VALIDATION_ERROR) return false
-        val text = "${error.arabicMessage} ${error.technicalDetail}".lowercase()
-        return text.contains("required") ||
-            text.contains("missing") ||
-            text.contains("empty") ||
-            text.contains("json") ||
-            text.contains("مطلوب") ||
-            text.contains("فارغ") ||
-            text.contains("غير مكتمل")
-    }
-
-    private fun shouldRetryWithActionAlias(error: NetworkResult.Error): Boolean {
-        if (error.type != NetworkErrorType.VALIDATION_ERROR) return false
-        val text = "${error.arabicMessage} ${error.technicalDetail}".lowercase()
-        return text.contains("action") ||
-            text.contains("إجراء") ||
-            text.contains("العملية") ||
-            text.contains("unsupported") ||
-            text.contains("unknown")
     }
 
     suspend fun logout() {
@@ -526,24 +429,31 @@ class AuthRepository(
             else -> ""
         }
 
-        val approvalStr = userDto?.approvalStatus ?: userDto?.status ?: payload?.approvalStatus ?: payload?.status
+        val explicitApprovalStr = userDto?.approvalStatus?.takeIf { it.isNotBlank() }
+            ?: payload?.approvalStatus?.takeIf { it.isNotBlank() }
+            ?: userDto?.status?.takeIf { ApprovalStatus.isKnownApprovalValue(it) }
+            ?: payload?.status?.takeIf { ApprovalStatus.isKnownApprovalValue(it) }
+
         val approvalStatus = when {
+            explicitApprovalStr != null -> ApprovalStatus.fromApi(explicitApprovalStr)
             userDto?.isApproved == false || userDto?.requiresApproval == true ||
                 payload?.requiresApproval == true || payload?.requiresApprovalSnake == true -> ApprovalStatus.PENDING
-            approvalStr != null -> ApprovalStatus.fromApi(approvalStr)
             else -> defaultApproval
         }
 
         val resolvedRole = if (userDto?.role != null) UserRole.fromApi(userDto.role) else defaultRole
 
-        // Enforce strict approval gate during login: pending or rejected engineer/vendor accounts must never enter dashboards
+        // Enforce strict approval gate during login: pending / needs_completion / rejected engineer/seller accounts must never enter dashboards
         if (isLoginFlow && resolvedRole != UserRole.CLIENT && approvalStatus != ApprovalStatus.APPROVED) {
             networkFactory.cookieJar.clear()
             sessionPreferences.clearSession()
-            val gateMsg = if (approvalStatus == ApprovalStatus.REJECTED) {
-                "تم رفض طلب انضمام حسابك (${resolvedRole.arabicLabel}) من الإدارة ولا يمكنك تسجيل الدخول."
-            } else {
-                "طلب انضمامك (${resolvedRole.arabicLabel}) ما زال قيد المراجعة من الإدارة. يرجى الانتظار حتى موافقة المدير."
+            val gateMsg = when (approvalStatus) {
+                ApprovalStatus.REJECTED ->
+                    "تم رفض طلب انضمام حسابك (${resolvedRole.arabicLabel}) من الإدارة ولا يمكنك تسجيل الدخول."
+                ApprovalStatus.NEEDS_COMPLETION ->
+                    "حسابك (${resolvedRole.arabicLabel}) يحتاج إلى استكمال البيانات ومراجعة الإدارة قبل تسجيل الدخول."
+                else ->
+                    "طلب انضمامك (${resolvedRole.arabicLabel}) ما زال قيد المراجعة من الإدارة. يرجى الانتظار حتى موافقة المدير."
             }
             return NetworkResult.Error(
                 type = NetworkErrorType.FORBIDDEN_OR_PENDING_APPROVAL,
@@ -553,9 +463,22 @@ class AuthRepository(
         }
 
         val baseFallback = fallbackPendingSession
+        val resolvedName = userDto?.name?.takeIf { it.isNotBlank() }
+            ?: userDto?.fullName?.takeIf { it.isNotBlank() }
+            ?: baseFallback?.fullName
+            ?: ""
+        val resolvedYears = userDto?.experienceYears ?: userDto?.yearsExperience ?: baseFallback?.yearsOfExperience ?: 0
+        val resolvedWorks = userDto?.previousWorks?.takeIf { it.isNotBlank() }
+            ?: userDto?.previousProjects?.takeIf { it.isNotBlank() }
+            ?: baseFallback?.previousProjects
+            ?: ""
+        val resolvedAvailabilityStr = userDto?.availability?.takeIf { it.isNotBlank() }
+            ?: userDto?.status?.takeIf { !ApprovalStatus.isKnownApprovalValue(it) }
+            ?: baseFallback?.availability?.apiValue
+
         val session = UserSession(
             userId = userDto?.id ?: userDto?.userId ?: baseFallback?.userId ?: 0L,
-            fullName = userDto?.fullName ?: userDto?.name ?: baseFallback?.fullName ?: "",
+            fullName = resolvedName,
             email = userDto?.email ?: baseFallback?.email ?: "",
             phone = userDto?.phone ?: baseFallback?.phone ?: "",
             city = userDto?.city ?: baseFallback?.city ?: "",
@@ -568,14 +491,14 @@ class AuthRepository(
             age = userDto?.age ?: baseFallback?.age ?: 0,
             specialization = userDto?.specialization ?: baseFallback?.specialization ?: "",
             qualification = userDto?.qualification ?: baseFallback?.qualification ?: "",
-            yearsOfExperience = userDto?.yearsExperience ?: baseFallback?.yearsOfExperience ?: 0,
+            yearsOfExperience = resolvedYears,
             bio = userDto?.bio ?: baseFallback?.bio ?: "",
-            previousProjects = userDto?.previousProjects ?: baseFallback?.previousProjects ?: "",
-            availability = EngineerAvailability.fromApi(userDto?.availability),
+            previousProjects = resolvedWorks,
+            availability = EngineerAvailability.fromApi(resolvedAvailabilityStr),
             storeName = userDto?.storeName ?: baseFallback?.storeName ?: "",
             businessType = userDto?.businessType ?: baseFallback?.businessType ?: "",
             storeDescription = userDto?.storeDescription ?: baseFallback?.storeDescription ?: "",
-            storeLogoUrl = networkFactory.resolveAssetUrl(userDto?.storeLogo),
+            storeLogoUrl = networkFactory.resolveAssetUrl(userDto?.storeLogo ?: userDto?.avatarUrl ?: userDto?.avatar),
             storeImageUrl = networkFactory.resolveAssetUrl(userDto?.storeImage),
             commercialRegister = userDto?.commercialRegister ?: baseFallback?.commercialRegister ?: ""
         )
@@ -585,12 +508,11 @@ class AuthRepository(
                 type = NetworkErrorType.INVALID_SERVER_RESPONSE,
                 arabicMessage = "لم يُرجع الخادم بيانات الجلسة أو رمز التحقق (Token). تحقق من استجابة auth.php.",
                 phpEndpoint = PhpEndpointContract.FILE_AUTH,
-                needsPhpConfirmation = true
+                needsPhpConfirmation = false
             )
         }
 
         if (session.approvalStatus != ApprovalStatus.APPROVED) {
-            // Do not keep active auth cookies for pending/rejected accounts
             networkFactory.cookieJar.clear()
         }
         sessionPreferences.saveUserSession(session)

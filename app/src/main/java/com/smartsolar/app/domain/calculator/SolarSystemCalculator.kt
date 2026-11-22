@@ -84,6 +84,14 @@ object SolarSystemCalculator {
                 ?: (((rawInverterWatts / 1000.0).roundToInt() + 1) * 1000)
         }
 
+        val estimatedCostYer = if (dailyKwh > 0) {
+            (panelCount * max(0.0, assumptions.panelUnitCostYer)) +
+                (batteryCount * max(0.0, assumptions.batteryUnitCostYer)) +
+                ((recommendedInverterWatts / 1000.0) * max(0.0, assumptions.inverterPerKwCostYer))
+        } else {
+            0.0
+        }
+
         return SolarDesignResult(
             totalLoadWatts = totalLoadWatts,
             dailyConsumptionKwh = dailyKwh,
@@ -95,6 +103,7 @@ object SolarSystemCalculator {
             batteryCount = batteryCount,
             singleBatterySpecLabel = "${assumptions.singleBatteryVoltage}V / ${assumptions.singleBatteryAh}Ah",
             recommendedInverterWatts = recommendedInverterWatts,
+            estimatedTotalCostYer = estimatedCostYer,
             assumptions = assumptions
         )
     }

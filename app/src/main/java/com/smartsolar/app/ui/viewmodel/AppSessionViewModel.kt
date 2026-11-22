@@ -12,6 +12,7 @@ import com.smartsolar.app.data.repository.AuthRepository
 import com.smartsolar.app.data.repository.ServicesRepository
 import com.smartsolar.app.domain.model.ServerConfig
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -78,8 +79,10 @@ class AppSessionViewModel(
     init {
         viewModelScope.launch {
             networkFactory.sessionExpiredEvents.collect {
-                sessionPreferences.clearSession()
-                _sessionExpiredMessage.value = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً."
+                if (rootState.value.session.isAuthenticated) {
+                    sessionPreferences.clearSession()
+                    _sessionExpiredMessage.value = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً."
+                }
             }
         }
     }
@@ -148,10 +151,17 @@ class AppSessionViewModel(
 
     fun updateProfile(fullName: String, phone: String, city: String, address: String) {
         viewModelScope.launch {
-            if (fullName.isBlank() || phone.isBlank()) {
+            if (fullName.trim().length < 3) {
                 _profileActionState.value = NetworkResult.Error(
                     type = com.smartsolar.app.data.remote.NetworkErrorType.VALIDATION_ERROR,
-                    arabicMessage = "يرجى إدخال الاسم الكامل ورقم الهاتف."
+                    arabicMessage = "يرجى إدخال الاسم الكامل (3 أحرف على الأقل)."
+                )
+                return@launch
+            }
+            if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
+                _profileActionState.value = NetworkResult.Error(
+                    type = com.smartsolar.app.data.remote.NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = "يرجى إدخال رقم هاتف يمني صحيح (مثال: 777123456)."
                 )
                 return@launch
             }

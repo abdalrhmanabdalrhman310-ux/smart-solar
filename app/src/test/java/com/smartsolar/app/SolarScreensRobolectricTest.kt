@@ -9,14 +9,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.smartsolar.app.domain.model.ApprovalStatus
 import com.smartsolar.app.domain.model.ServerConfig
+import com.smartsolar.app.domain.model.UserRole
+import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.ui.screens.auth.AuthScreen
 import com.smartsolar.app.ui.screens.client.SolarCalculatorScreen
+import com.smartsolar.app.ui.screens.onboarding.PendingApprovalScreen
+import com.smartsolar.app.ui.screens.onboarding.WelcomeScreen
 import com.smartsolar.app.ui.screens.settings.ServerSettingsScreen
 import com.smartsolar.app.ui.theme.SmartSolarTheme
 import com.smartsolar.app.ui.viewmodel.AppSessionViewModel
 import com.smartsolar.app.ui.viewmodel.AuthViewModel
 import com.smartsolar.app.ui.viewmodel.ClientViewModel
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,7 +37,7 @@ class SolarScreensRobolectricTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun `auth screen switches between login client engineer and vendor tabs`() {
+    fun `auth screen switches between login client engineer and vendor tabs and shows guest browse`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val container = AppContainer(app)
         val authVm = AuthViewModel(container.authRepository)
@@ -44,24 +50,29 @@ class SolarScreensRobolectricTest {
                     sessionExpiredBanner = null,
                     onDismissSessionExpiredBanner = {},
                     onAuthSuccess = {},
-                    onOpenServerSettings = {}
+                    onOpenServerSettings = {},
+                    onContinueAsGuest = {}
                 )
             }
         }
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("auth_browse_guest_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("login_email_input").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("auth_tab_client_register").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("client_reg_city_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("client_reg_address_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("client_reg_confirm_password_input").performScrollTo().assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("auth_server_status_banner").performScrollTo()
         composeTestRule.onNodeWithTag("auth_tab_engineer_register").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("eng_reg_age_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("eng_reg_city_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eng_reg_confirm_password_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("eng_reg_spec_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("eng_reg_status_available").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("eng_reg_projects_input").performScrollTo().assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("auth_server_status_banner").performScrollTo()
@@ -72,10 +83,49 @@ class SolarScreensRobolectricTest {
         composeTestRule.onNodeWithTag("vendor_reg_city_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("vendor_reg_address_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("vendor_reg_description_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vendor_reg_confirm_password_input").performScrollTo().assertIsDisplayed()
     }
 
     @Test
-    fun `solar calculator adds appliance and displays engineering results`() {
+    fun `welcome screen offers direct guest browsing and pending screen handles needs_completion`() {
+        var browsedGuest = false
+        composeTestRule.setContent {
+            SmartSolarTheme {
+                WelcomeScreen(
+                    onStartOnboarding = {},
+                    onBrowseGuest = { browsedGuest = true },
+                    onGoToLogin = {},
+                    onOpenServerSettings = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("welcome_guest_browse_button").performScrollTo().performClick()
+        assertTrue(browsedGuest)
+    }
+
+    @Test
+    fun `pending approval screen displays needs_completion guidance`() {
+        composeTestRule.setContent {
+            SmartSolarTheme {
+                PendingApprovalScreen(
+                    session = UserSession(
+                        userId = 55L,
+                        fullName = "م. خالد",
+                        role = UserRole.ENGINEER,
+                        approvalStatus = ApprovalStatus.NEEDS_COMPLETION
+                    ),
+                    onRefreshStatus = {},
+                    onLogout = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("حسابك يحتاج إلى استكمال البيانات").assertIsDisplayed()
+    }
+
+    @Test
+    fun `solar calculator adds appliance and displays engineering results with YER estimate`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val container = AppContainer(app)
         val clientVm = ClientViewModel(
@@ -101,6 +151,7 @@ class SolarScreensRobolectricTest {
 
         composeTestRule.onNodeWithText("1000 واط").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("4.00 كيلوواط/ساعة").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("تكلفة تقديرية استرشادية (ر.ي)").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -125,8 +176,9 @@ class SolarScreensRobolectricTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("server_url_input").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("auth.php").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("solar_designs.php").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("auth.php (", substring = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("مؤكد من المواصفات").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("solar_designs.php (", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test
