@@ -632,6 +632,21 @@ class NetworkClientFactory(
                                 mutableObj["data"] = mapOf("items" to dataVal)
                                 modified = true
                             }
+                            dataVal is Map<*, *> && !path.endsWith(PhpEndpointContract.FILE_AUTH) -> {
+                                val entityKeys = setOf(
+                                    "product", "order", "engineer",
+                                    "installation", "maintenance", "task",
+                                    "design", "rating"
+                                )
+                                if (dataVal.size == 1) {
+                                    val singleKey = dataVal.keys.firstOrNull()?.toString()
+                                    val innerVal = singleKey?.let { dataVal[it] }
+                                    if (singleKey in entityKeys && innerVal is Map<*, *>) {
+                                        mutableObj["data"] = innerVal
+                                        modified = true
+                                    }
+                                }
+                            }
                             dataVal == null -> {
                                 val listKeys = listOf(
                                     "products", "orders", "engineers",

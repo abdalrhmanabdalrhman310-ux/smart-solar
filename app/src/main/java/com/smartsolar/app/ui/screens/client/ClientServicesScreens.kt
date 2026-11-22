@@ -43,6 +43,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -61,6 +62,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.EngineerProfile
@@ -75,6 +77,8 @@ import com.smartsolar.app.ui.components.RatingStarsDisplay
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
+import com.smartsolar.app.ui.theme.SolarAmberAccent
+import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
@@ -444,7 +448,24 @@ fun EngineersScreen(
                 Text("آراء وتقييمات العملاء", style = MaterialTheme.typography.titleSmall)
                 when (val rState = ratingsState) {
                     NetworkResult.Loading -> LoadingStateView("جاري تحميل التقييمات...")
-                    is NetworkResult.Error -> Text(rState.arabicMessage, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                    is NetworkResult.Error -> {
+                        if (rState.type == NetworkErrorType.ENDPOINT_UNSUPPORTED) {
+                            Surface(
+                                color = SolarAmberSoft,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = rState.arabicMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SolarTextPrimary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        } else {
+                            Text(rState.arabicMessage, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                        }
+                    }
                     is NetworkResult.Success -> {
                         if (rState.data.isEmpty()) {
                             Text("لا توجد تقييمات مسجلة بعد.", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)

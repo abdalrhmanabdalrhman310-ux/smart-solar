@@ -338,7 +338,11 @@ class ClientViewModel(
         }
         viewModelScope.launch {
             _saveDesignState.value = NetworkResult.Loading
-            _saveDesignState.value = servicesRepository.saveSolarDesign(title, result)
+            val res = servicesRepository.saveSolarDesign(title, result)
+            _saveDesignState.value = res
+            if (res is NetworkResult.Success) {
+                loadSavedSolarDesigns()
+            }
         }
     }
 
@@ -362,6 +366,14 @@ class ClientViewModel(
                     "${res.batteryCount} بطارية (${res.singleBatterySpecLabel}) | " +
                     "انفرتر ${res.recommendedInverterWatts}W | استهلاك يومي ${"%.2f".format(res.dailyConsumptionKwh)} kWh"
         }
+    }
+
+    fun prepareInstallationFromSavedDesign(saved: SavedSolarDesign) {
+        _draftInstallationSystemDetails.value =
+            "${saved.title} | قدرة ${"%.2f".format(saved.systemKwp)} kWp | " +
+                "${saved.panelCount} لوح (${saved.panelWatts}W) | " +
+                "${saved.batteryCount} بطارية (${"%.1f".format(saved.batteryCapacityWh / 1000.0)} kWh) | " +
+                "انفرتر ${saved.inverterWatts}W | استهلاك يومي ${"%.2f".format(saved.dailyKwh)} kWh"
     }
 
     fun clearDraftInstallationDetails() {

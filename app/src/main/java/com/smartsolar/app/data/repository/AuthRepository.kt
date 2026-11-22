@@ -148,7 +148,7 @@ class AuthRepository(
 
         val certificateParts = mutableListOf<MultipartBody.Part>()
         for (uri in certificateUris) {
-            when (val prepared = MultipartUploadHelper.prepareAttachmentPart(context, uri, "certificate_images[]")) {
+            when (val prepared = MultipartUploadHelper.prepareAttachmentPart(context, uri, "certificates")) {
                 is MultipartUploadHelper.PreparedPart.Valid -> certificateParts.add(prepared.part)
                 is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
                     type = NetworkErrorType.VALIDATION_ERROR,
@@ -178,7 +178,7 @@ class AuthRepository(
                 password = MultipartUploadHelper.textPart(password),
                 avatar = avatarPart,
                 portfolioImages = portfolioParts,
-                certificateImages = certificateParts
+                certificates = certificateParts
             )
         }
 

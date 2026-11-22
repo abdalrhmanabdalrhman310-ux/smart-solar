@@ -220,7 +220,7 @@ class PhpApiParsingTest {
         assertEquals(450.75, item.price ?: 0.0, 0.001)
         assertEquals(12, item.stock)
         assertEquals(true, item.isFeatured)
-        val second = parsed.data?.products?.getOrNull(1)
+        val second = parsed.data.products?.getOrNull(1)
         assertEquals(false, second?.isFeatured)
     }
 
@@ -272,5 +272,63 @@ class PhpApiParsingTest {
         assertTrue(YemenLocaleUtils.YEMEN_GOVERNORATES.contains("صنعاء"))
         assertTrue(YemenLocaleUtils.YEMEN_GOVERNORATES.contains("عدن"))
         assertEquals(21, YemenLocaleUtils.YEMEN_GOVERNORATES.size)
+    }
+
+    @Test
+    fun `normalizes direct data array payloads for engineers orders installations maintenance solar_designs and notifications`() {
+        val engineersRaw = """{"ok":true,"data":[{"id":"3","name":"م. فؤاد","status":"available","certificates":["uploads/cert1.jpg"]}]}"""
+        val engNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/engineers.php", engineersRaw)
+        val engResp = moshi.adapter<ApiBaseResponse<EngineersPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, EngineersPayloadDto::class.java)
+        ).fromJson(engNormalized)
+        assertEquals(1, engResp?.data?.items?.size)
+        assertEquals("available", engResp?.data?.items?.firstOrNull()?.status)
+        assertEquals("uploads/cert1.jpg", engResp?.data?.items?.firstOrNull()?.certificates?.firstOrNull())
+
+        val ordersRaw = """{"ok":true,"data":[{"id":"12","order_number":"ORD-12","total_amount":"250000","status":"pending"}]}"""
+        val ordNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/orders.php", ordersRaw)
+        val ordResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.OrdersPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.OrdersPayloadDto::class.java)
+        ).fromJson(ordNormalized)
+        assertEquals(1, ordResp?.data?.items?.size)
+        assertEquals("ORD-12", ordResp?.data?.items?.firstOrNull()?.orderNumber)
+
+        val installRaw = """{"ok":true,"data":[{"id":"5","address":"صنعاء - حدة","system_capacity":"5 kW","engineer_notes":"تم المعاينة","status":"accepted"}]}"""
+        val instNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/installations.php", installRaw)
+        val instResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTasksPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTasksPayloadDto::class.java)
+        ).fromJson(instNormalized)
+        val instItem = instResp?.data?.items?.firstOrNull()
+        assertNotNull(instItem)
+        assertEquals("صنعاء - حدة", instItem?.address)
+        assertEquals("5 kW", instItem?.systemCapacity)
+        assertEquals("تم المعاينة", instItem?.engineerNotes)
+
+        val maintRaw = """{"ok":true,"data":[{"id":"8","address":"عدن","issue_title":"توقف الانفرتر","issue_description":"رمز خطأ 09","engineer_notes":"تم الإصلاح","status":"completed"}]}"""
+        val maintNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/maintenance.php", maintRaw)
+        val maintResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTasksPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTasksPayloadDto::class.java)
+        ).fromJson(maintNormalized)
+        val maintItem = maintResp?.data?.items?.firstOrNull()
+        assertEquals("توقف الانفرتر", maintItem?.issueTitle)
+        assertEquals("رمز خطأ 09", maintItem?.issueDescription)
+        assertEquals("تم الإصلاح", maintItem?.engineerNotes)
+
+        val designsRaw = """{"ok":true,"data":[{"id":"4","title":"منظومة منزل","total_load_watts":"2400","daily_consumption_kwh":"12.5","recommended_kw":"3.2","panel_count":"6","panel_watts":"550","battery_capacity_wh":"9600","battery_count":"2","inverter_watts":"3000"}]}"""
+        val designsNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/solar_designs.php", designsRaw)
+        val designsResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.SolarDesignsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.SolarDesignsPayloadDto::class.java)
+        ).fromJson(designsNormalized)
+        val designItem = designsResp?.data?.items?.firstOrNull()
+        assertEquals(12.5, designItem?.dailyConsumptionKwh ?: 0.0, 0.001)
+        assertEquals(3.2, designItem?.recommendedKw ?: 0.0, 0.001)
+
+        val notifRaw = """{"ok":true,"data":[{"id":"20","title":"تحديث طلب","message":"تم قبول طلبك","is_read":"0"}]}"""
+        val notifNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/notifications.php", notifRaw)
+        val notifResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.NotificationsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.NotificationsPayloadDto::class.java)
+        ).fromJson(notifNormalized)
+        assertEquals(1, notifResp?.data?.items?.size)
+        assertEquals(false, notifResp?.data?.items?.firstOrNull()?.isRead)
     }
 }

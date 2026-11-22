@@ -73,8 +73,9 @@ class ServicesRepository(
     }
 
     suspend fun fetchEngineers(availabilityFilter: EngineerAvailability? = null): NetworkResult<List<EngineerProfile>> {
+        val availableParam = if (availabilityFilter == EngineerAvailability.AVAILABLE) 1 else null
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ENGINEERS) {
-            api.getEngineers(availability = availabilityFilter?.apiValue)
+            api.getEngineers(available = availableParam)
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -97,7 +98,7 @@ class ServicesRepository(
 
     suspend fun updateEngineerAvailability(availability: EngineerAvailability): NetworkResult<EngineerAvailability> {
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ENGINEERS) {
-            api.updateEngineerAvailability(UpdateAvailabilityRequestDto(availability = availability.apiValue))
+            api.updateEngineerAvailability(UpdateAvailabilityRequestDto(status = availability.apiValue))
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -108,7 +109,8 @@ class ServicesRepository(
                         phpEndpoint = PhpEndpointContract.FILE_ENGINEERS
                     )
                 } else {
-                    val returned = result.data.data?.availability?.let { EngineerAvailability.fromApi(it) } ?: availability
+                    val returnedRaw = result.data.data?.status ?: result.data.data?.availability
+                    val returned = returnedRaw?.let { EngineerAvailability.fromApi(it) } ?: availability
                     NetworkResult.Success(returned, "تم تحديث حالة التوفر إلى ${returned.arabicLabel}")
                 }
             }
@@ -127,8 +129,8 @@ class ServicesRepository(
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
             api.createInstallation(
                 CreateInstallationRequestDto(
-                    location = location.trim(),
-                    systemDetails = systemDetails.trim(),
+                    address = location.trim(),
+                    systemCapacity = systemDetails.trim(),
                     description = description.trim(),
                     requestedDate = requestedDate.trim(),
                     engineerId = engineerId
@@ -174,10 +176,10 @@ class ServicesRepository(
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
             api.createMaintenance(
                 CreateMaintenanceRequestDto(
-                    systemDetails = systemDetails.trim(),
-                    issueType = issueType.trim(),
-                    faultDetails = faultDetails.trim(),
-                    location = location.trim(),
+                    systemCapacity = systemDetails.trim(),
+                    issueTitle = issueType.trim(),
+                    issueDescription = faultDetails.trim(),
+                    address = location.trim(),
                     requestedDate = requestedDate.trim(),
                     engineerId = engineerId
                 )
@@ -259,7 +261,7 @@ class ServicesRepository(
             action = action,
             id = task.id,
             status = newStatus.apiValue,
-            technicalReport = technicalReport.trim()
+            engineerNotes = technicalReport.trim()
         )
 
         val result = networkFactory.safeApiCall(endpoint) {
@@ -300,8 +302,8 @@ class ServicesRepository(
                 SaveSolarDesignRequestDto(
                     title = title.trim().ifBlank { "تصميم منظومة شمسية" },
                     totalLoadWatts = design.totalLoadWatts,
-                    dailyKwh = design.dailyConsumptionKwh,
-                    systemKwp = design.recommendedSystemKwp,
+                    dailyConsumptionKwh = design.dailyConsumptionKwh,
+                    recommendedKw = design.recommendedSystemKwp,
                     panelCount = design.panelCount,
                     panelWatts = design.panelWattage,
                     batteryCapacityWh = design.requiredBatteryCapacityWh,
@@ -326,8 +328,8 @@ class ServicesRepository(
                         id = dto?.id ?: 0L,
                         title = dto?.title ?: title,
                         totalLoadWatts = dto?.totalLoadWatts ?: design.totalLoadWatts,
-                        dailyKwh = dto?.dailyKwh ?: design.dailyConsumptionKwh,
-                        systemKwp = dto?.systemKwp ?: design.recommendedSystemKwp,
+                        dailyKwh = dto?.dailyConsumptionKwh ?: dto?.dailyKwh ?: design.dailyConsumptionKwh,
+                        systemKwp = dto?.recommendedKw ?: dto?.systemKwp ?: design.recommendedSystemKwp,
                         panelCount = dto?.panelCount ?: design.panelCount,
                         panelWatts = dto?.panelWatts ?: design.panelWattage,
                         batteryCapacityWh = dto?.batteryCapacityWh ?: design.requiredBatteryCapacityWh,
@@ -363,8 +365,8 @@ class ServicesRepository(
                             id = dto.id,
                             title = dto.title ?: "تصميم #${dto.id}",
                             totalLoadWatts = dto.totalLoadWatts ?: 0.0,
-                            dailyKwh = dto.dailyKwh ?: 0.0,
-                            systemKwp = dto.systemKwp ?: 0.0,
+                            dailyKwh = dto.dailyConsumptionKwh ?: dto.dailyKwh ?: 0.0,
+                            systemKwp = dto.recommendedKw ?: dto.systemKwp ?: 0.0,
                             panelCount = dto.panelCount ?: 0,
                             panelWatts = dto.panelWatts ?: 550,
                             batteryCapacityWh = dto.batteryCapacityWh ?: 0.0,
@@ -390,11 +392,22 @@ class ServicesRepository(
             is NetworkResult.Success -> {
                 val resp = result.data
                 if (!resp.isOperationSuccess()) {
-                    NetworkResult.Error(
-                        type = NetworkErrorType.SERVER_ERROR,
-                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر جلب التقييمات." },
-                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
-                    )
+                    val rawMsg = resp.resolvedMessage()
+                    if (isUnsupportedRatingsGetMessage(rawMsg)) {
+                        NetworkResult.Error(
+                            type = NetworkErrorType.ENDPOINT_UNSUPPORTED,
+                            arabicMessage = RATINGS_GET_UNSUPPORTED_MESSAGE,
+                            technicalDetail = rawMsg,
+                            phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                            needsPhpConfirmation = true
+                        )
+                    } else {
+                        NetworkResult.Error(
+                            type = NetworkErrorType.SERVER_ERROR,
+                            arabicMessage = rawMsg.ifBlank { "تعذر جلب التقييمات." },
+                            phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                        )
+                    }
                 } else {
                     val list = (resp.data?.ratings ?: resp.data?.items.orEmpty()).map { dto ->
                         EngineerRating(
@@ -402,7 +415,7 @@ class ServicesRepository(
                             engineerId = dto.engineerId,
                             clientId = dto.clientId ?: 0L,
                             clientName = dto.clientName ?: "عميل",
-                            serviceId = dto.serviceId ?: 0L,
+                            serviceId = dto.requestId ?: dto.serviceId ?: 0L,
                             serviceType = dto.serviceType.orEmpty(),
                             stars = dto.stars.coerceIn(1, 5),
                             comment = dto.comment.orEmpty(),
@@ -412,7 +425,25 @@ class ServicesRepository(
                     NetworkResult.Success(list)
                 }
             }
-            is NetworkResult.Error -> result
+            is NetworkResult.Error -> {
+                val combined = "${result.arabicMessage} ${result.technicalDetail}"
+                if (
+                    result.type == NetworkErrorType.VALIDATION_ERROR ||
+                    result.type == NetworkErrorType.HTTP_NOT_FOUND ||
+                    result.type == NetworkErrorType.INVALID_SERVER_RESPONSE ||
+                    isUnsupportedRatingsGetMessage(combined)
+                ) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.ENDPOINT_UNSUPPORTED,
+                        arabicMessage = RATINGS_GET_UNSUPPORTED_MESSAGE,
+                        technicalDetail = result.technicalDetail.ifBlank { result.arabicMessage },
+                        phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                        needsPhpConfirmation = true
+                    )
+                } else {
+                    result
+                }
+            }
             NetworkResult.Loading -> NetworkResult.Loading
         }
     }
@@ -428,7 +459,7 @@ class ServicesRepository(
             api.submitRating(
                 SubmitRatingRequestDto(
                     engineerId = engineerId,
-                    serviceId = serviceId,
+                    requestId = serviceId,
                     serviceType = serviceType.apiValue,
                     stars = stars.coerceIn(1, 5),
                     comment = comment.trim()
@@ -506,6 +537,9 @@ class ServicesRepository(
     }
 
     private suspend fun EngineerDto.toDomain(): EngineerProfile {
+        val certUrls = (certificates ?: certificateImages).orEmpty()
+            .map { networkFactory.resolveAssetUrl(it) }
+            .filter { it.isNotBlank() }
         return EngineerProfile(
             id = id,
             userId = userId ?: id,
@@ -521,10 +555,10 @@ class ServicesRepository(
             previousProjects = previousWorks?.takeIf { it.isNotBlank() } ?: previousProjects.orEmpty(),
             avatarUrl = networkFactory.resolveAssetUrl(avatarUrl ?: avatar),
             portfolioImages = portfolioImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
-            certificateImages = certificateImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
+            certificateImages = certUrls,
             averageRating = averageRating ?: rating ?: 0.0,
             ratingsCount = ratingsCount ?: 0,
-            availability = EngineerAvailability.fromApi(availability ?: status)
+            availability = EngineerAvailability.fromApi(status ?: availability)
         )
     }
 
@@ -536,18 +570,35 @@ class ServicesRepository(
             clientId = clientId ?: 0L,
             clientName = clientName.orEmpty(),
             clientPhone = clientPhone?.takeIf { it.isNotBlank() },
-            location = location.orEmpty(),
-            systemDetails = systemDetails.orEmpty(),
-            issueType = issueType.orEmpty(),
-            description = description ?: faultDetails.orEmpty(),
+            location = address?.takeIf { it.isNotBlank() } ?: location.orEmpty(),
+            systemDetails = systemCapacity?.takeIf { it.isNotBlank() } ?: systemDetails.orEmpty(),
+            issueType = issueTitle?.takeIf { it.isNotBlank() } ?: issueType.orEmpty(),
+            description = issueDescription?.takeIf { it.isNotBlank() }
+                ?: description?.takeIf { it.isNotBlank() }
+                ?: faultDetails.orEmpty(),
             engineerId = engineerId,
             engineerName = engineerName.orEmpty(),
             status = TaskStatus.fromApi(status),
-            technicalReport = technicalReport.orEmpty(),
+            technicalReport = engineerNotes?.takeIf { it.isNotBlank() } ?: technicalReport.orEmpty(),
             requestedDate = requestedDate.orEmpty(),
             createdAt = createdAt.orEmpty(),
             isRated = isRated ?: false,
             canAccept = canAccept ?: (TaskStatus.fromApi(status) == TaskStatus.PENDING)
         )
+    }
+
+    private fun isUnsupportedRatingsGetMessage(raw: String): Boolean {
+        val normalized = raw.trim().lowercase()
+        return normalized.contains("غير مدعوم") ||
+            normalized.contains("unsupported") ||
+            normalized.contains("not allowed") ||
+            normalized.contains("405") ||
+            normalized.contains("method") ||
+            normalized.contains("action")
+    }
+
+    companion object {
+        const val RATINGS_GET_UNSUPPORTED_MESSAGE =
+            "عرض قائمة التقييمات التفصيلية عبر GET ratings.php غير مدعوم حالياً في خادم PHP. يظهر المتوسط العام للتقييم في ملف المهندس عند توفره."
     }
 }

@@ -30,12 +30,13 @@ class CatalogRepository(
     suspend fun fetchProducts(
         category: ProductCategory? = null,
         searchQuery: String? = null,
-        vendorId: Long? = null
+        mine: Boolean = false
     ): NetworkResult<List<Product>> {
         val catParam = category?.takeIf { it != ProductCategory.ALL }?.apiValue
         val searchParam = searchQuery?.trim()?.takeIf { it.isNotBlank() }
+        val mineParam = if (mine) 1 else null
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_PRODUCTS) {
-            api.getProducts(category = catParam, search = searchParam, vendorId = vendorId)
+            api.getProducts(category = catParam, q = searchParam, mine = mineParam)
         }
         return when (result) {
             is NetworkResult.Success -> {

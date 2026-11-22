@@ -9,6 +9,11 @@ import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.ApprovalStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ProductCategory
+import com.smartsolar.app.domain.model.ServiceTask
+import com.smartsolar.app.domain.model.ServiceType
+import com.smartsolar.app.domain.model.SolarAssumptions
+import com.smartsolar.app.domain.model.SolarDesignResult
+import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserRole
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -63,6 +68,7 @@ class PhpIntegrationFlowTest {
     private val usersByEmail = ConcurrentHashMap<String, FakeUser>()
     private val sessionsByCookie = ConcurrentHashMap<String, FakeUser>()
     private val products = mutableListOf<JSONObject>()
+    private val recordedRequests = mutableListOf<String>()
     private var nextUserId = 100L
     private var nextProductId = 500L
     private val authRequestCount = AtomicInteger(0)
@@ -259,12 +265,19 @@ class PhpIntegrationFlowTest {
             imageUri = null
         )
         assertTrue(createRes is NetworkResult.Success)
-        val vendorProducts = container.catalogRepository.fetchProducts(vendorId = activeVendor.userId)
+        val vendorProducts = container.catalogRepository.fetchProducts(mine = true)
         assertTrue(vendorProducts is NetworkResult.Success)
         val list = (vendorProducts as NetworkResult.Success).data
         assertEquals(1, list.size)
         assertEquals(activeVendor.userId, list.first().vendorId)
         assertEquals("لوح شمسي 580 واط", list.first().name)
+
+        // Verify search uses ?q= parameter
+        val searched = container.catalogRepository.fetchProducts(searchQuery = "580")
+        assertTrue(searched is NetworkResult.Success)
+        assertEquals(1, (searched as NetworkResult.Success).data.size)
+        assertTrue(recordedRequests.any { it.contains("products.php") && it.contains("mine=1") })
+        assertTrue(recordedRequests.any { it.contains("products.php") && it.contains("q=580") })
     }
 
     @Test
@@ -300,10 +313,99 @@ class PhpIntegrationFlowTest {
         assertEquals(1, afterDupCalls - beforeDupCalls)
     }
 
+    @Test
+    fun `verifies updated PHP contract keys for engineers installations maintenance solar_designs and ratings over local mock HTTP`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+
+        // 1. engineers.php?available=1 and POST status
+        val availEngs = container.servicesRepository.fetchEngineers(EngineerAvailability.AVAILABLE)
+        assertTrue(availEngs is NetworkResult.Success)
+        assertTrue(recordedRequests.any { it.contains("engineers.php") && it.contains("available=1") })
+
+        val statusRes = container.servicesRepository.updateEngineerAvailability(EngineerAvailability.BUSY)
+        assertTrue(statusRes is NetworkResult.Success)
+        assertEquals(EngineerAvailability.BUSY, (statusRes as NetworkResult.Success).data)
+
+        // 2. installations.php address & system_capacity + accept_task + engineer_notes
+        val instRes = container.servicesRepository.createInstallationRequest(
+            location = "صنعاء - شارع الخمسين",
+            systemDetails = "5 kWp",
+            description = "تركيب منظومة منزلية",
+            requestedDate = "2026-12-01",
+            engineerId = 10L
+        )
+        assertTrue(instRes is NetworkResult.Success)
+        val createdTask = (instRes as NetworkResult.Success).data
+        assertEquals("صنعاء - شارع الخمسين", createdTask.location)
+        assertEquals("5 kWp", createdTask.systemDetails)
+
+        val acceptRes = container.servicesRepository.updateTaskStatus(
+            task = createdTask,
+            action = "accept_task",
+            newStatus = TaskStatus.ACCEPTED,
+            technicalReport = "تم استلام المهمة"
+        )
+        assertTrue(acceptRes is NetworkResult.Success)
+        assertEquals("تم استلام المهمة", (acceptRes as NetworkResult.Success).data.technicalReport)
+
+        // 3. maintenance.php issue_title, issue_description, address
+        val maintRes = container.servicesRepository.createMaintenanceRequest(
+            systemDetails = "3 kWp",
+            issueType = "عطل في الانفرتر",
+            faultDetails = "لا يشحن البطاريات",
+            location = "عدن - المنصورة",
+            requestedDate = "2026-12-02",
+            engineerId = 10L
+        )
+        assertTrue(maintRes is NetworkResult.Success)
+        val maintTask = (maintRes as NetworkResult.Success).data
+        assertEquals("عطل في الانفرتر", maintTask.issueType)
+        assertEquals("لا يشحن البطاريات", maintTask.description)
+
+        // 4. solar_designs.php daily_consumption_kwh & recommended_kw save + list
+        val design = SolarDesignResult(
+            totalLoadWatts = 2000.0,
+            dailyConsumptionKwh = 10.0,
+            recommendedSystemKwp = 2.6,
+            panelCount = 5,
+            panelWattage = 550,
+            requiredBatteryCapacityWh = 8000.0,
+            requiredBatteryAhAtSystemVoltage = 166.0,
+            batteryCount = 2,
+            singleBatterySpecLabel = "48V 100Ah",
+            recommendedInverterWatts = 3000,
+            estimatedTotalCostYer = 1200000.0,
+            assumptions = SolarAssumptions()
+        )
+        val savedDesign = container.servicesRepository.saveSolarDesign("منزل صنعاء", design)
+        assertTrue(savedDesign is NetworkResult.Success)
+        assertEquals(10.0, (savedDesign as NetworkResult.Success).data.dailyKwh, 0.01)
+
+        val fetchedDesigns = container.servicesRepository.fetchSavedSolarDesigns()
+        assertTrue(fetchedDesigns is NetworkResult.Success)
+        assertEquals(1, (fetchedDesigns as NetworkResult.Success).data.size)
+
+        // 5. ratings.php POST uses request_id, and GET maps unsupported cleanly
+        val rateRes = container.servicesRepository.submitEngineerRating(
+            engineerId = 10L,
+            serviceId = createdTask.id,
+            serviceType = ServiceType.INSTALLATION,
+            stars = 5,
+            comment = "عمل ممتاز"
+        )
+        assertTrue(rateRes is NetworkResult.Success)
+
+        val getRatings = container.servicesRepository.fetchEngineerRatings(10L)
+        assertTrue(getRatings is NetworkResult.Error)
+        assertEquals(NetworkErrorType.ENDPOINT_UNSUPPORTED, (getRatings as NetworkResult.Error).type)
+    }
+
     private fun handleApiRequest(exchange: HttpExchange) {
         val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
         val path = exchange.requestURI.path
         val query = exchange.requestURI.rawQuery.orEmpty()
+        val method = exchange.requestMethod
+        recordedRequests.add("$method $path?$query")
         val contentType = exchange.requestHeaders.getFirst("Content-Type").orEmpty()
         val cookieId = parseSessionCookie(exchange.requestHeaders.getFirst("Cookie"))
 
@@ -313,6 +415,11 @@ class PhpIntegrationFlowTest {
                 handleAuth(query, contentType, rawBody, cookieId)
             }
             path.endsWith("products.php") -> handleProducts(query, contentType, rawBody, cookieId)
+            path.endsWith("engineers.php") -> handleEngineers(method, query, rawBody)
+            path.endsWith("installations.php") -> handleInstallations(method, rawBody)
+            path.endsWith("maintenance.php") -> handleMaintenance(method, rawBody)
+            path.endsWith("solar_designs.php") -> handleSolarDesigns(method, rawBody)
+            path.endsWith("ratings.php") -> handleRatings(method, rawBody)
             else -> Triple(404, JSONObject().put("ok", false).put("message", "Not found"), null)
         }
 
@@ -499,15 +606,124 @@ class PhpIntegrationFlowTest {
             products.add(product)
             Triple(200, JSONObject().put("ok", true).put("data", product), null)
         } else {
-            val vendorIdFilter = Regex("(?:^|&)vendor_id=([^&]+)").find(query)?.groupValues?.get(1)
+            val mineFlag = Regex("(?:^|&)mine=([^&]+)").find(query)?.groupValues?.get(1)
+            val qFilter = Regex("(?:^|&)q=([^&]+)").find(query)?.groupValues?.get(1)
             val arr = JSONArray()
-            val matching = if (!vendorIdFilter.isNullOrBlank()) {
-                products.filter { it.optString("vendor_id") == vendorIdFilter }
-            } else {
-                products
+            var matching = products.toList()
+            if (mineFlag == "1" && user != null) {
+                matching = matching.filter { it.optString("vendor_id") == user.id.toString() }
+            }
+            if (!qFilter.isNullOrBlank()) {
+                val decoded = java.net.URLDecoder.decode(qFilter, "UTF-8")
+                matching = matching.filter { it.optString("name").contains(decoded, ignoreCase = true) }
             }
             matching.forEach { arr.put(it) }
-            Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("products", arr)), null)
+            Triple(200, JSONObject().put("ok", true).put("data", arr), null)
+        }
+    }
+
+    private fun handleEngineers(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        return if (method == "GET") {
+            assertTrue(query.contains("available=1"))
+            val arr = JSONArray().put(
+                JSONObject().put("id", "10").put("name", "م. عادل").put("status", "available")
+            )
+            Triple(200, JSONObject().put("ok", true).put("data", arr), null)
+        } else {
+            val body = JSONObject(rawBody)
+            val status = body.getString("status")
+            Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("status", status)), null)
+        }
+    }
+
+    private fun handleInstallations(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        if (method != "POST") {
+            return Triple(200, JSONObject().put("ok", true).put("data", JSONArray()), null)
+        }
+        val body = JSONObject(rawBody)
+        val action = body.optString("action")
+        return if (action == "create") {
+            val addr = body.getString("address")
+            val cap = body.getString("system_capacity")
+            Triple(
+                200,
+                JSONObject().put(
+                    "ok", true
+                ).put(
+                    "data",
+                    JSONObject().put("id", 77).put("address", addr).put("system_capacity", cap).put("status", "pending")
+                ),
+                null
+            )
+        } else {
+            assertEquals("accept_task", action)
+            val notes = body.getString("engineer_notes")
+            Triple(
+                200,
+                JSONObject().put(
+                    "ok", true
+                ).put(
+                    "data",
+                    JSONObject().put("id", body.getLong("id")).put("status", "accepted").put("engineer_notes", notes)
+                ),
+                null
+            )
+        }
+    }
+
+    private fun handleMaintenance(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        if (method != "POST") {
+            return Triple(200, JSONObject().put("ok", true).put("data", JSONArray()), null)
+        }
+        val body = JSONObject(rawBody)
+        val title = body.getString("issue_title")
+        val desc = body.getString("issue_description")
+        val addr = body.getString("address")
+        return Triple(
+            200,
+            JSONObject().put(
+                "ok", true
+            ).put(
+                "data",
+                JSONObject().put("id", 88).put("issue_title", title).put("issue_description", desc).put("address", addr)
+            ),
+            null
+        )
+    }
+
+    private fun handleSolarDesigns(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        return if (method == "POST") {
+            val body = JSONObject(rawBody)
+            val kwh = body.getDouble("daily_consumption_kwh")
+            val kw = body.getDouble("recommended_kw")
+            Triple(
+                200,
+                JSONObject().put(
+                    "ok", true
+                ).put(
+                    "data",
+                    JSONObject().put("id", 15).put("title", body.getString("title"))
+                        .put("daily_consumption_kwh", kwh).put("recommended_kw", kw)
+                ),
+                null
+            )
+        } else {
+            val arr = JSONArray().put(
+                JSONObject().put("id", 15).put("title", "منزل صنعاء")
+                    .put("daily_consumption_kwh", 10.0).put("recommended_kw", 2.6)
+                    .put("panel_count", 5).put("panel_watts", 550)
+            )
+            Triple(200, JSONObject().put("ok", true).put("data", arr), null)
+        }
+    }
+
+    private fun handleRatings(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        return if (method == "GET") {
+            Triple(405, JSONObject().put("ok", false).put("message", "Method GET not allowed"), null)
+        } else {
+            val body = JSONObject(rawBody)
+            assertTrue(body.has("request_id"))
+            Triple(200, JSONObject().put("ok", true).put("message", "تم حفظ التقييم"), null)
         }
     }
 

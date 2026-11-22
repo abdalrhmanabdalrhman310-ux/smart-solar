@@ -3,6 +3,7 @@ package com.smartsolar.app
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -152,6 +153,8 @@ class SolarScreensRobolectricTest {
         composeTestRule.onNodeWithText("1000 واط").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("4.00 كيلوواط/ساعة").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("تكلفة تقديرية استرشادية (ر.ي)").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("calc_saved_designs_section").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("التصاميم المحفوظة").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -176,9 +179,9 @@ class SolarScreensRobolectricTest {
         }
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("server_url_input").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("auth.php (", substring = true).performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("مؤكد من المواصفات").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("solar_designs.php (", substring = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("auth.php (GET", substring = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("مؤكد من المواصفات")[0].performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("solar_designs.php (GET", substring = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test

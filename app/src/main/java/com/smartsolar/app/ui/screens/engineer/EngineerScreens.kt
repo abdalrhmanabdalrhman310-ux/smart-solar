@@ -17,10 +17,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
@@ -36,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ServiceTask
@@ -66,6 +70,8 @@ import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.TaskStatusBadge
+import com.smartsolar.app.ui.theme.SolarAmberAccent
+import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
@@ -550,11 +556,49 @@ fun EngineerRatingsScreen(
         ) {
             when (val state = ratingsState) {
                 NetworkResult.Loading -> LoadingStateView("جاري تحميل التقييمات...")
-                is NetworkResult.Error -> ErrorStateView(
-                    error = state,
-                    onRetry = { engineerViewModel.loadEngineerRatings(session.userId) },
-                    onOpenServerSettings = onOpenServerSettings
-                )
+                is NetworkResult.Error -> {
+                    if (state.type == NetworkErrorType.ENDPOINT_UNSUPPORTED) {
+                        SolarCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(
+                                    color = SolarAmberSoft,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Icon(Icons.Default.Info, contentDescription = null, tint = SolarAmberAccent)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = state.arabicMessage,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SolarTextPrimary
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "ملاحظة التوافق: يدعم ملف ratings.php الحالي استقبال التقييمات الجديدة (POST) ولا يدعم جلب قائمة التعليقات (GET ?engineer_id=) بعد. راجع ملف PHP_API_INTEGRATION.md لمعرفة التعديل الخفيف المقترح على الخادم.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SolarTextSecondary
+                                )
+                                OutlinedButton(
+                                    onClick = { engineerViewModel.loadEngineerRatings(session.userId) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("إعادة الفحص")
+                                }
+                            }
+                        }
+                    } else {
+                        ErrorStateView(
+                            error = state,
+                            onRetry = { engineerViewModel.loadEngineerRatings(session.userId) },
+                            onOpenServerSettings = onOpenServerSettings
+                        )
+                    }
+                }
                 is NetworkResult.Success -> {
                     val ratings = state.data
                     val avg = if (ratings.isEmpty()) 0.0 else ratings.map { it.stars }.average()

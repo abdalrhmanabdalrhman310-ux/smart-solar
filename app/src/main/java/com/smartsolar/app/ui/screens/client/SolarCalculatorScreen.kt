@@ -22,10 +22,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -39,10 +42,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,9 +63,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.calculator.SolarSystemCalculator
+import com.smartsolar.app.domain.model.SavedSolarDesign
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.components.InlineResultBanner
+import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.theme.SolarAmberAccent
@@ -88,6 +96,7 @@ fun SolarCalculatorScreen(
     val assumptions by clientViewModel.assumptions.collectAsState()
     val result by clientViewModel.designResult.collectAsState()
     val saveState by clientViewModel.saveDesignState.collectAsState()
+    val savedDesignsState by clientViewModel.savedDesignsState.collectAsState()
 
     var deviceName by rememberSaveable { mutableStateOf("") }
     var powerWattsText by rememberSaveable { mutableStateOf("") }
@@ -95,6 +104,13 @@ fun SolarCalculatorScreen(
     var hoursText by rememberSaveable { mutableStateOf("") }
     var designTitle by rememberSaveable { mutableStateOf("تصميم منظومة المنزل") }
     var showAssumptionsEditor by rememberSaveable { mutableStateOf(false) }
+    var inspectedDesign by remember { mutableStateOf<SavedSolarDesign?>(null) }
+
+    LaunchedEffect(session.isAuthenticated) {
+        if (session.isAuthenticated && session.token != "guest_compat") {
+            clientViewModel.loadSavedSolarDesigns()
+        }
+    }
 
     var sunHoursInput by rememberSaveable(assumptions.peakSunHours) { mutableStateOf(assumptions.peakSunHours.toString()) }
     var efficiencyPctInput by rememberSaveable(assumptions.systemEfficiency) { mutableStateOf((assumptions.systemEfficiency * 100).toInt().toString()) }
@@ -474,8 +490,180 @@ fun SolarCalculatorScreen(
                         }
                     }
                 }
+
+                // Saved Solar Designs from solar_designs.php
+                SolarCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("calc_saved_designs_section")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Bookmarks, contentDescription = null, tint = SolarGreenDark)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "التصاميم المحفوظة",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = SolarTextPrimary
+                                )
+                            }
+                            if (session.isAuthenticated) {
+                                IconButton(
+                                    onClick = { clientViewModel.loadSavedSolarDesigns() },
+                                    modifier = Modifier.testTag("calc_refresh_saved_designs")
+                                ) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "تحديث التصاميم المحفوظة", tint = SolarGreenDark)
+                                }
+                            }
+                        }
+
+                        if (!session.isAuthenticated) {
+                            Text(
+                                text = "سجّل الدخول لحفظ تصاميمك على الخادم واستعراض التصاميم السابقة.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SolarTextSecondary
+                            )
+                            OutlinedButton(
+                                onClick = onRequireAuth,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("تسجيل الدخول لعرض التصاميم")
+                            }
+                        } else {
+                            when (val listState = savedDesignsState) {
+                                null -> {
+                                    OutlinedButton(
+                                        onClick = { clientViewModel.loadSavedSolarDesigns() },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("تحميل التصاميم المحفوظة")
+                                    }
+                                }
+                                NetworkResult.Loading -> LoadingStateView("جاري جلب التصاميم المحفوظة...")
+                                is NetworkResult.Error -> {
+                                    InlineResultBanner(message = listState.arabicMessage, isSuccess = false)
+                                    OutlinedButton(
+                                        onClick = { clientViewModel.loadSavedSolarDesigns() },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("إعادة المحاولة")
+                                    }
+                                }
+                                is NetworkResult.Success -> {
+                                    if (listState.data.isEmpty()) {
+                                        Text(
+                                            text = "لا توجد تصاميم محفوظة حتى الآن. احسب منظومتك واضغط \"حفظ التصميم\" لإضافتها هنا.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SolarTextSecondary
+                                        )
+                                    } else {
+                                        listState.data.forEach { saved ->
+                                            Surface(
+                                                onClick = { inspectedDesign = saved },
+                                                color = SolarGreenLight.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("calc_saved_design_card_${saved.id}")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = saved.title,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = SolarTextPrimary,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = "${"%.2f".format(saved.systemKwp)} kWp",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = SolarGreenDark,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "الاستهلاك: ${"%.2f".format(saved.dailyKwh)} kWh/يوم • ${saved.panelCount} لوح • ${saved.batteryCount} بطارية • انفرتر ${saved.inverterWatts}W",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SolarTextSecondary
+                                                    )
+                                                    if (saved.createdAt.isNotBlank()) {
+                                                        Text(
+                                                            text = "التاريخ: ${saved.createdAt}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = SolarTextSecondary
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    inspectedDesign?.let { design ->
+        AlertDialog(
+            onDismissRequest = { inspectedDesign = null },
+            title = { Text(design.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CalcMetricRow("إجمالي الأحمال اللحظية", "${design.totalLoadWatts.toInt()} واط")
+                    CalcMetricRow("الاستهلاك اليومي", "${"%.2f".format(design.dailyKwh)} kWh")
+                    CalcMetricRow("القدرة المقترحة", "${"%.2f".format(design.systemKwp)} kWp")
+                    CalcMetricRow("الألواح الشمسية", "${design.panelCount} لوح (${design.panelWatts}W)")
+                    CalcMetricRow("سعة البطاريات", "${"%.2f".format(design.batteryCapacityWh / 1000.0)} kWh (${design.batteryCount} بطارية)")
+                    CalcMetricRow("قدرة الانفرتر", "${design.inverterWatts} واط")
+                    if (design.assumptionsNote.isNotBlank()) {
+                        Text(
+                            text = "الافتراضات: ${design.assumptionsNote}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SolarTextSecondary
+                        )
+                    }
+                    if (design.createdAt.isNotBlank()) {
+                        Text(
+                            text = "تاريخ الحفظ: ${design.createdAt}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarTextSecondary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clientViewModel.prepareInstallationFromSavedDesign(design)
+                        inspectedDesign = null
+                        onRequestInstallationWithDesign()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                ) {
+                    Text("طلب تركيب بهذا التصميم")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inspectedDesign = null }) {
+                    Text("إغلاق")
+                }
+            }
+        )
     }
 }
 

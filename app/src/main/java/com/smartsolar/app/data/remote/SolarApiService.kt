@@ -58,7 +58,7 @@ interface SolarApiService {
         @Part("password") password: RequestBody,
         @Part avatar: MultipartBody.Part?,
         @Part portfolioImages: List<MultipartBody.Part>,
-        @Part certificateImages: List<MultipartBody.Part>
+        @Part certificates: List<MultipartBody.Part>
     ): ApiBaseResponse<AuthPayloadDto>
 
     @Multipart
@@ -101,8 +101,8 @@ interface SolarApiService {
     @GET(PhpEndpointContract.FILE_PRODUCTS)
     suspend fun getProducts(
         @Query("category") category: String? = null,
-        @Query("search") search: String? = null,
-        @Query("vendor_id") vendorId: Long? = null
+        @Query("q") q: String? = null,
+        @Query("mine") mine: Int? = null
     ): ApiBaseResponse<ProductsPayloadDto>
 
     @Multipart
@@ -150,7 +150,7 @@ interface SolarApiService {
     // 6. engineers.php
     @GET(PhpEndpointContract.FILE_ENGINEERS)
     suspend fun getEngineers(
-        @Query("availability") availability: String? = null
+        @Query("available") available: Int? = null
     ): ApiBaseResponse<EngineersPayloadDto>
 
     @POST(PhpEndpointContract.FILE_ENGINEERS)

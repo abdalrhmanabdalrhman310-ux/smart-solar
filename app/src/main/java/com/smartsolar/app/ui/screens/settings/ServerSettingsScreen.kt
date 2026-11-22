@@ -281,7 +281,10 @@ fun ServerSettingsScreen(
                                         text = "${spec.phpFile} (${spec.supportedMethods})",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = SolarGreenDark,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
                                     )
                                     StatusPill(
                                         label = if (spec.isConfirmedBySpec) "مؤكد من المواصفات" else "يحتاج مطابقة PHP",

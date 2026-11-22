@@ -78,11 +78,21 @@ class EngineerViewModel(
     }
 
     fun acceptTask(task: ServiceTask, currentEngineerId: Long) {
-        performTaskUpdate(task, "accept", TaskStatus.ACCEPTED, task.technicalReport, currentEngineerId)
+        performTaskUpdate(
+            task,
+            com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_ACCEPT_TASK,
+            TaskStatus.ACCEPTED,
+            task.technicalReport,
+            currentEngineerId
+        )
     }
 
     fun updateTaskProgress(task: ServiceTask, newStatus: TaskStatus, report: String, currentEngineerId: Long) {
-        val action = if (newStatus == TaskStatus.COMPLETED) "complete" else "update_status"
+        val action = if (newStatus == TaskStatus.COMPLETED) {
+            com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_COMPLETE_TASK
+        } else {
+            com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_UPDATE_STATUS
+        }
         performTaskUpdate(task, action, newStatus, report, currentEngineerId)
     }
 

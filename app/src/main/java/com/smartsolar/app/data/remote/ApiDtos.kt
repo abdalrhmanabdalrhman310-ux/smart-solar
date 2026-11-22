@@ -259,6 +259,7 @@ data class EngineerDto(
     @Json(name = "avatar_url") val avatarUrl: String? = null,
     val avatar: String? = null,
     @Json(name = "portfolio_images") val portfolioImages: List<String>? = null,
+    val certificates: List<String>? = null,
     @Json(name = "certificate_images") val certificateImages: List<String>? = null,
     @Json(name = "average_rating") val averageRating: Double? = null,
     val rating: Double? = null,
@@ -274,7 +275,7 @@ data class EngineersPayloadDto(
 
 data class UpdateAvailabilityRequestDto(
     val action: String = "update_availability",
-    val availability: String
+    val status: String
 )
 
 data class ServiceTaskDto(
@@ -283,14 +284,19 @@ data class ServiceTaskDto(
     @Json(name = "client_id") val clientId: Long? = null,
     @Json(name = "client_name") val clientName: String? = null,
     @Json(name = "client_phone") val clientPhone: String? = null,
+    val address: String? = null,
     val location: String? = null,
+    @Json(name = "system_capacity") val systemCapacity: String? = null,
     @Json(name = "system_details") val systemDetails: String? = null,
+    @Json(name = "issue_title") val issueTitle: String? = null,
     @Json(name = "issue_type") val issueType: String? = null,
+    @Json(name = "issue_description") val issueDescription: String? = null,
     val description: String? = null,
     @Json(name = "fault_details") val faultDetails: String? = null,
     @Json(name = "engineer_id") val engineerId: Long? = null,
     @Json(name = "engineer_name") val engineerName: String? = null,
     val status: String? = null,
+    @Json(name = "engineer_notes") val engineerNotes: String? = null,
     @Json(name = "technical_report") val technicalReport: String? = null,
     @Json(name = "requested_date") val requestedDate: String? = null,
     @Json(name = "created_at") val createdAt: String? = null,
@@ -307,8 +313,8 @@ data class ServiceTasksPayloadDto(
 
 data class CreateInstallationRequestDto(
     val action: String = "create",
-    val location: String,
-    @Json(name = "system_details") val systemDetails: String,
+    val address: String,
+    @Json(name = "system_capacity") val systemCapacity: String,
     val description: String,
     @Json(name = "requested_date") val requestedDate: String,
     @Json(name = "engineer_id") val engineerId: Long? = null
@@ -316,27 +322,27 @@ data class CreateInstallationRequestDto(
 
 data class CreateMaintenanceRequestDto(
     val action: String = "create",
-    @Json(name = "system_details") val systemDetails: String,
-    @Json(name = "issue_type") val issueType: String,
-    @Json(name = "fault_details") val faultDetails: String,
-    val location: String,
+    @Json(name = "system_capacity") val systemCapacity: String,
+    @Json(name = "issue_title") val issueTitle: String,
+    @Json(name = "issue_description") val issueDescription: String,
+    val address: String,
     @Json(name = "requested_date") val requestedDate: String,
     @Json(name = "engineer_id") val engineerId: Long? = null
 )
 
 data class UpdateTaskStatusRequestDto(
-    val action: String = "update_status",
+    val action: String = PhpEndpointContract.ACTION_UPDATE_STATUS,
     val id: Long,
     val status: String,
-    @Json(name = "technical_report") val technicalReport: String = ""
+    @Json(name = "engineer_notes") val engineerNotes: String = ""
 )
 
 data class SaveSolarDesignRequestDto(
     val action: String = "save",
     val title: String,
     @Json(name = "total_load_watts") val totalLoadWatts: Double,
-    @Json(name = "daily_kwh") val dailyKwh: Double,
-    @Json(name = "system_kwp") val systemKwp: Double,
+    @Json(name = "daily_consumption_kwh") val dailyConsumptionKwh: Double,
+    @Json(name = "recommended_kw") val recommendedKw: Double,
     @Json(name = "panel_count") val panelCount: Int,
     @Json(name = "panel_watts") val panelWatts: Int,
     @Json(name = "battery_capacity_wh") val batteryCapacityWh: Double,
@@ -349,7 +355,9 @@ data class SolarDesignDto(
     val id: Long = 0L,
     val title: String? = null,
     @Json(name = "total_load_watts") val totalLoadWatts: Double? = null,
+    @Json(name = "daily_consumption_kwh") val dailyConsumptionKwh: Double? = null,
     @Json(name = "daily_kwh") val dailyKwh: Double? = null,
+    @Json(name = "recommended_kw") val recommendedKw: Double? = null,
     @Json(name = "system_kwp") val systemKwp: Double? = null,
     @Json(name = "panel_count") val panelCount: Int? = null,
     @Json(name = "panel_watts") val panelWatts: Int? = null,
@@ -370,6 +378,7 @@ data class EngineerRatingDto(
     @Json(name = "engineer_id") val engineerId: Long = 0L,
     @Json(name = "client_id") val clientId: Long? = null,
     @Json(name = "client_name") val clientName: String? = null,
+    @Json(name = "request_id") val requestId: Long? = null,
     @Json(name = "service_id") val serviceId: Long? = null,
     @Json(name = "service_type") val serviceType: String? = null,
     val stars: Int = 5,
@@ -387,7 +396,7 @@ data class RatingsPayloadDto(
 data class SubmitRatingRequestDto(
     val action: String = "create",
     @Json(name = "engineer_id") val engineerId: Long,
-    @Json(name = "service_id") val serviceId: Long,
+    @Json(name = "request_id") val requestId: Long,
     @Json(name = "service_type") val serviceType: String,
     val stars: Int,
     val comment: String

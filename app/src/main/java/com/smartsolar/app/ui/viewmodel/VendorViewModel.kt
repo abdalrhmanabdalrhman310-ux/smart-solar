@@ -46,7 +46,7 @@ class VendorViewModel(
     fun loadVendorProducts(vendorId: Long) {
         viewModelScope.launch {
             _productsState.value = NetworkResult.Loading
-            when (val res = catalogRepository.fetchProducts(vendorId = vendorId)) {
+            when (val res = catalogRepository.fetchProducts(mine = true)) {
                 is NetworkResult.Success -> {
                     // Enforce strict vendor isolation: never allow modifying other vendors' products
                     val ownProducts = res.data.filter { it.vendorId == 0L || it.vendorId == vendorId }

@@ -23,7 +23,7 @@ object PhpEndpointContract {
     const val FILE_RATINGS = "ratings.php"
     const val FILE_NOTIFICATIONS = "notifications.php"
 
-    // Official confirmed actions for auth.php (Section 7 of system specification)
+    // Official confirmed actions for auth.php
     const val ACTION_LOGIN = "login"
     const val ACTION_REGISTER_CUSTOMER = "register_customer"
     const val ACTION_REGISTER_ENGINEER = "register_engineer"
@@ -31,6 +31,11 @@ object PhpEndpointContract {
     const val ACTION_ME = "me"
     const val ACTION_UPDATE_PROFILE = "update_profile"
     const val ACTION_LOGOUT = "logout"
+
+    // Confirmed service task actions (installations.php & maintenance.php)
+    const val ACTION_ACCEPT_TASK = "accept_task"
+    const val ACTION_UPDATE_STATUS = "update_status"
+    const val ACTION_COMPLETE_TASK = "complete"
 
     data class EndpointSpec(
         val phpFile: String,
@@ -53,25 +58,25 @@ object PhpEndpointContract {
             supportedMethods = "GET / POST (JSON & Multipart)",
             purposeArabic = "تسجيل الدخول، إنشاء حساب عميل، طلب انضمام مهندس، طلب انضمام بائع، جلب وتحديث الملف الشخصي، تسجيل الخروج",
             actionsSummary = "login | register_customer | register_engineer | register_seller | me | update_profile | logout",
-            fieldsSummary = "العميل: name, email, phone, city, address, password | المهندس: name, age, experience_years, email, phone, qualification, specialization, city, status, bio, previous_works, avatar, portfolio_images[], certificate_images[], password | البائع: name, store_name, business_type, commercial_register, email, phone, city, address, store_description, avatar, store_image, password",
+            fieldsSummary = "العميل: name, email, phone, city, address, password | المهندس: name, age, experience_years, email, phone, qualification, specialization, city, status, bio, previous_works, avatar, portfolio_images[], certificates, password | البائع: name, store_name, business_type, commercial_register, email, phone, city, address, store_description, avatar, store_image, password",
             authRequirement = "login والتسجيل: مفتوحة | me / update_profile / logout: تتطلب جلسة PHPSESSID أو Token",
             expectedResponse = "{\"ok\": true, \"message\": \"...\", \"data\": {\"user\": {...}, \"token\": \"...\"}}",
             expectedErrors = "400 (بيانات ناقصة/مكررة/إجراء غير مدعوم)، 401 (جلسة منتهية)، 403 (قيد المراجعة/مرفوض/يحتاج استكمال)",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "مؤكدة ومطابقة لمواصفات auth.php المعتمدة (ok/message/data + actions الرسمية السبعة)."
+            requiresPhpConfirmationNote = "مؤكدة ومطابقة لـ auth.php (بما في ذلك مفتاح رفع الشهادات certificates)."
         ),
         EndpointSpec(
             phpFile = FILE_PRODUCTS,
             mysqlTables = "products",
             supportedMethods = "GET / POST (JSON / Multipart)",
-            purposeArabic = "عرض المنتجات وتفاصيلها، تصفية حسب التصنيف أو البحث، إضافة/تعديل/حذف منتجات البائع",
-            actionsSummary = "GET: جلب القائمة | POST: create / update / delete",
-            fieldsSummary = "category, search, vendor_id | للمنتج: id, name, description, category, price, stock, image",
-            authRequirement = "العرض: متاح للجميع (حتى بدون تسجيل دخول) | التعديل والحذف: يتطلب حساب بائع مفعل",
-            expectedResponse = "{\"ok\": true, \"data\": {\"products\": [...]}}",
+            purposeArabic = "عرض المنتجات وتفاصيلها، البحث عبر q، جلب منتجات البائع عبر mine=1، إضافة/تعديل/حذف منتجات البائع",
+            actionsSummary = "GET: ?category=&q=&mine=1 | POST: create / update / delete",
+            fieldsSummary = "البحث والتصفية: category, q, mine=1 | للمنتج: id, name, description, category, price, stock, image",
+            authRequirement = "العرض: متاح للجميع | mine=1 والتعديل والحذف: يتطلب حساب بائع مفعل",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"products\": [...]}}",
             expectedErrors = "400، 401، 403، 404",
-            isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة أسماء action ومعاملات التصفية (category, search, vendor_id) وعمليات CRUD في products.php الفعلي."
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "تمت مطابقة معامل البحث q ومعامل منتجات البائع mine=1 مع PHP."
         ),
         EndpointSpec(
             phpFile = FILE_ORDERS,
@@ -81,75 +86,75 @@ object PhpEndpointContract {
             actionsSummary = "GET: جلب الطلبات | POST: create",
             fieldsSummary = "shipping_address, phone, notes, items[{product_id, quantity}]",
             authRequirement = "يتطلب تسجيل دخول (عميل للشراء والعرض، أو بائع لطلبات متجره)",
-            expectedResponse = "{\"ok\": true, \"data\": {\"orders\": [...], \"total_sales\": ...}}",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"orders\": [...], \"total_sales\": ...}}",
             expectedErrors = "400 (نقص مخزون أو حقول)، 401، 403",
             isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة بنية مصفوفة items وأسماء حقول الطلب وحالته في orders.php الفعلي."
+            requiresPhpConfirmationNote = "يدعم التطبيق استجابة القائمة المباشرة في data مع مطابقة حقول الطلب في orders.php."
         ),
         EndpointSpec(
             phpFile = FILE_INSTALLATIONS,
             mysqlTables = "installations",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "إرسال طلبات التركيب من العميل، عرض مهام التركيب للمهندس، قبول المهمة وتحديث الحالة والتقرير الفني",
-            actionsSummary = "GET: list | POST: create / accept / update_status / complete",
-            fieldsSummary = "location, system_details, description, requested_date, engineer_id, id, status, technical_report",
+            purposeArabic = "إرسال طلبات التركيب من العميل، عرض مهام التركيب للمهندس، قبول المهمة (accept_task) وتحديث الحالة والملاحظات (engineer_notes)",
+            actionsSummary = "GET: list | POST: create / accept_task / update_status / complete",
+            fieldsSummary = "address, system_capacity, description, requested_date, engineer_id, id, status, engineer_notes",
             authRequirement = "يتطلب تسجيل دخول (عميل أو مهندس معتمد)",
-            expectedResponse = "{\"ok\": true, \"data\": {\"installations\": [...]}}",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"installations\": [...]}}",
             expectedErrors = "400، 401، 403",
-            isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة أسماء الإجراءات (create / accept / update_status / complete) في installations.php الفعلي."
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "تمت مطابقة address و system_capacity و accept_task و engineer_notes."
         ),
         EndpointSpec(
             phpFile = FILE_MAINTENANCE,
             mysqlTables = "maintenance",
             supportedMethods = "GET / POST (JSON)",
             purposeArabic = "إرسال طلبات الصيانة، متابعة الأعطال، قبول وتحديث مهام الصيانة للمهندس",
-            actionsSummary = "GET: list | POST: create / accept / update_status / complete",
-            fieldsSummary = "system_details, issue_type, fault_details, location, requested_date, engineer_id, id, status, technical_report",
+            actionsSummary = "GET: list | POST: create / accept_task / update_status / complete",
+            fieldsSummary = "address, system_capacity, issue_title, issue_description, requested_date, engineer_id, id, status, engineer_notes",
             authRequirement = "يتطلب تسجيل دخول (عميل أو مهندس معتمد)",
-            expectedResponse = "{\"ok\": true, \"data\": {\"maintenance\": [...]}}",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"maintenance\": [...]}}",
             expectedErrors = "400، 401، 403",
-            isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة أسماء حقول العطل وإجراءات المهندس في maintenance.php الفعلي."
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "تمت مطابقة issue_title و issue_description و address و accept_task و engineer_notes."
         ),
         EndpointSpec(
             phpFile = FILE_SOLAR_DESIGNS,
             mysqlTables = "solar_designs",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "حفظ تصاميم المنظومة الشمسية من الحاسبة وعرض التصاميم المحفوظة",
+            purposeArabic = "حفظ تصاميم المنظومة الشمسية من الحاسبة واسترجاع التصاميم المحفوظة وعرض تفاصيلها",
             actionsSummary = "GET: list | POST: save",
-            fieldsSummary = "title, total_load_watts, daily_kwh, system_kwp, panel_count, panel_watts, battery_capacity_wh, battery_count, inverter_watts, assumptions_note",
-            authRequirement = "يتطلب تسجيل دخول لحفظ التصميم على الخادم",
-            expectedResponse = "{\"ok\": true, \"data\": {\"designs\": [...]}}",
+            fieldsSummary = "title, total_load_watts, daily_consumption_kwh, recommended_kw, panel_count, panel_watts, battery_capacity_wh, battery_count, inverter_watts, assumptions_note",
+            authRequirement = "يتطلب تسجيل دخول لحفظ واسترجاع التصاميم من الخادم",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"designs\": [...]}}",
             expectedErrors = "400، 401",
-            isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة أسماء الأعمدة في جدول solar_designs وملف solar_designs.php الفعلي."
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "تمت مطابقة daily_consumption_kwh و recommended_kw في الحفظ والقراءة."
         ),
         EndpointSpec(
             phpFile = FILE_ENGINEERS,
             mysqlTables = "engineers, users",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "استعراض المهندسين المعتمدين، التصفية حسب التوفر، تحديث حالة المهندس (متاح/مشغول/غير متاح)",
-            actionsSummary = "GET: جلب القائمة | POST: update_availability",
-            fieldsSummary = "availability / status, experience_years, previous_works, portfolio_images, certificate_images",
+            purposeArabic = "استعراض المهندسين المعتمدين، التصفية عبر available=1، تحديث حالة المهندس عبر الحقل status",
+            actionsSummary = "GET: ?available=1 | POST: update_availability",
+            fieldsSummary = "status (available/busy/unavailable), experience_years, previous_works, portfolio_images, certificates",
             authRequirement = "العرض: متاح للجميع | تحديث التوفر: يتطلب حساب مهندس معتمد",
-            expectedResponse = "{\"ok\": true, \"data\": {\"engineers\": [...]}}",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"engineers\": [...]}}",
             expectedErrors = "400، 401، 403",
-            isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة أسماء حقول الشهادات والصور وإجراء تحديث الحالة في engineers.php الفعلي."
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "تمت مطابقة available=1 وحقل التحديث status في engineers.php."
         ),
         EndpointSpec(
             phpFile = FILE_RATINGS,
             mysqlTables = "ratings, engineers, installations, maintenance",
-            supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "عرض تقييمات المهندس وإرسال تقييم العميل (1-5 نجوم + تعليق)",
-            actionsSummary = "GET: ?engineer_id= | POST: create",
-            fieldsSummary = "engineer_id, service_id, service_type, stars, comment",
-            authRequirement = "العرض: متاح للجميع | التقييم: يتطلب حساب عميل",
-            expectedResponse = "{\"ok\": true, \"data\": {\"ratings\": [...]}}",
-            expectedErrors = "400، 401، 409 (تقييم مكرر)",
+            supportedMethods = "POST (JSON) — GET غير مدعوم حالياً في PHP",
+            purposeArabic = "إرسال تقييم العميل للمهندس (POST عبر request_id) مع عرض التقييم العام من بيانات المهندس",
+            actionsSummary = "POST: create | (GET ?engineer_id= يحتاج دعماً إضافياً في PHP)",
+            fieldsSummary = "engineer_id, request_id, service_type, stars, comment",
+            authRequirement = "التقييم: يتطلب حساب عميل مكتمل",
+            expectedResponse = "{\"ok\": true, \"message\": \"...\"}",
+            expectedErrors = "400، 401، 405 (عند طلب GET غير مدعوم)، 409 (تقييم مكرر)",
             isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة ربط التقييم برقم الخدمة (service_id, service_type) في ratings.php الفعلي."
+            requiresPhpConfirmationNote = "تمت مطابقة request_id للإرسال. جلب قائمة التقييمات عبر GET غير مدعوم في ratings.php الحالي؛ يتعامل التطبيق معه بأمان مع توضيح التعديل المقترح على PHP."
         ),
         EndpointSpec(
             phpFile = FILE_NOTIFICATIONS,
@@ -159,10 +164,10 @@ object PhpEndpointContract {
             actionsSummary = "GET: list | POST: mark_read",
             fieldsSummary = "id, title, message, type, is_read",
             authRequirement = "يتطلب تسجيل دخول",
-            expectedResponse = "{\"ok\": true, \"data\": {\"notifications\": [...]}}",
+            expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"notifications\": [...]}}",
             expectedErrors = "401",
             isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة إجراء تعليم الإشعار كمقروء (mark_read) في notifications.php الفعلي."
+            requiresPhpConfirmationNote = "يدعم التطبيق استجابة القائمة المباشرة في data مع إجراء mark_read."
         ),
         EndpointSpec(
             phpFile = FILE_SETTINGS,
@@ -175,7 +180,7 @@ object PhpEndpointContract {
             expectedResponse = "{\"ok\": true, \"data\": {...}}",
             expectedErrors = "404 / 500",
             isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحتاج لمطابقة مفاتيح الإعدادات في settings.php الفعلي."
+            requiresPhpConfirmationNote = "يُستخدم للتحقق من الاتصال وقراءة إعدادات المنصة."
         ),
         EndpointSpec(
             phpFile = FILE_BOOTSTRAP,
@@ -188,7 +193,7 @@ object PhpEndpointContract {
             expectedResponse = "HTTP 200 JSON / OK",
             expectedErrors = "404 / 500",
             isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "تحقق من أن _bootstrap.php يُرجع استجابة مناسبة أو استخدم settings.php لاختبار الاتصال."
+            requiresPhpConfirmationNote = "نقطة فحص بديلة في حال تعذر settings.php."
         )
     )
 }
