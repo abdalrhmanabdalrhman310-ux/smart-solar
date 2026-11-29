@@ -61,7 +61,7 @@ enum class TaskStatus(val apiValue: String, val arabicLabel: String) {
             return when (value?.trim()?.lowercase()) {
                 "accepted", "approved", "مقبول" -> ACCEPTED
                 "in_progress", "working", "active", "قيد التنفيذ" -> IN_PROGRESS
-                "completed", "done", "finished", "مكتمل" -> COMPLETED
+                "completed", "done", "finished", "resolved", "مكتمل" -> COMPLETED
                 "cancelled", "rejected", "ملغي" -> CANCELLED
                 else -> PENDING
             }
