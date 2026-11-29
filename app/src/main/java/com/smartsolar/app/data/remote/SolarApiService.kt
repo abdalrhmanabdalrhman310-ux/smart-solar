@@ -175,6 +175,12 @@ interface SolarApiService {
         @Query("action") actionQuery: String = "delete"
     ): ApiBaseResponse<Unit>
 
+    @POST(PhpEndpointContract.FILE_ORDERS)
+    suspend fun updateOrderStatus(
+        @Body request: UpdateTaskStatusRequestDto,
+        @Query("action") actionQuery: String = request.action
+    ): ApiBaseResponse<OrderDto>
+
     // 5. solar_designs.php
     @GET(PhpEndpointContract.FILE_SOLAR_DESIGNS)
     suspend fun getSolarDesigns(): ApiBaseResponse<SolarDesignsPayloadDto>
@@ -222,8 +228,13 @@ interface SolarApiService {
         @Part("action") action: RequestBody,
         @Part("address") address: RequestBody,
         @Part("system_capacity") systemCapacity: RequestBody,
+        @Part("roof_type") roofType: RequestBody,
+        @Part("phone") phone: RequestBody,
+        @Part("preferred_date") preferredDate: RequestBody,
+        @Part("notes") notes: RequestBody,
         @Part("description") description: RequestBody,
         @Part("requested_date") requestedDate: RequestBody,
+        @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
@@ -242,8 +253,14 @@ interface SolarApiService {
         @Part("id") id: RequestBody,
         @Part("address") address: RequestBody,
         @Part("system_capacity") systemCapacity: RequestBody,
+        @Part("roof_type") roofType: RequestBody,
+        @Part("phone") phone: RequestBody,
+        @Part("preferred_date") preferredDate: RequestBody,
+        @Part("notes") notes: RequestBody,
         @Part("description") description: RequestBody,
         @Part("requested_date") requestedDate: RequestBody,
+        @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
+        @Part("engineer_id") engineerId: RequestBody?,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
 
@@ -276,11 +293,12 @@ interface SolarApiService {
     suspend fun createMaintenanceMultipart(
         @Query("action") actionQuery: String = "create",
         @Part("action") action: RequestBody,
-        @Part("system_capacity") systemCapacity: RequestBody,
         @Part("issue_title") issueTitle: RequestBody,
         @Part("issue_description") issueDescription: RequestBody,
         @Part("address") address: RequestBody,
-        @Part("requested_date") requestedDate: RequestBody,
+        @Part("phone") phone: RequestBody,
+        @Part("priority") priority: RequestBody,
+        @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
@@ -297,11 +315,13 @@ interface SolarApiService {
         @Query("action") actionQuery: String = "update",
         @Part("action") action: RequestBody,
         @Part("id") id: RequestBody,
-        @Part("system_capacity") systemCapacity: RequestBody,
         @Part("issue_title") issueTitle: RequestBody,
         @Part("issue_description") issueDescription: RequestBody,
         @Part("address") address: RequestBody,
-        @Part("requested_date") requestedDate: RequestBody,
+        @Part("phone") phone: RequestBody,
+        @Part("priority") priority: RequestBody,
+        @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
+        @Part("engineer_id") engineerId: RequestBody?,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
 

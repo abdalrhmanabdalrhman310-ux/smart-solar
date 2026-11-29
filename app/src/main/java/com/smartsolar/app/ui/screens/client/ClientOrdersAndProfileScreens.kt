@@ -380,8 +380,9 @@ fun ClientOrdersScreen(
     editingTask?.let { task ->
         EditServiceTaskDialog(
             task = task,
+            defaultPhone = session.phone,
             actionState = serviceTaskActionState,
-            onSave = { loc, sys, issue, desc, date, imgUri ->
+            onSave = { loc, sys, issue, desc, date, imgUri, phone, roofType, priority ->
                 clientViewModel.updateServiceTask(
                     task = task,
                     location = loc,
@@ -389,7 +390,10 @@ fun ClientOrdersScreen(
                     issueType = issue,
                     description = desc,
                     requestedDate = date,
-                    newImageUri = imgUri
+                    newImageUri = imgUri,
+                    phone = phone,
+                    roofType = roofType,
+                    priority = priority
                 )
             },
             onDismiss = {
@@ -436,7 +440,7 @@ private fun ClientOrderCard(
     onDelete: () -> Unit
 ) {
     val canEdit = order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED
-    val canDelete = order.status != OrderStatus.DELIVERED
+    val canDelete = order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED
     SolarCard(
         modifier = Modifier.fillMaxWidth(),
         onClick = onInspect
@@ -518,7 +522,7 @@ private fun ClientServiceTaskCard(
     onRateEngineer: () -> Unit
 ) {
     val canEdit = task.status != TaskStatus.COMPLETED && task.status != TaskStatus.CANCELLED
-    val canDelete = task.status != TaskStatus.COMPLETED
+    val canDelete = task.status != TaskStatus.COMPLETED && task.status != TaskStatus.CANCELLED
 
     SolarCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -685,13 +689,20 @@ private fun EditOrderDialog(
 @Composable
 private fun EditServiceTaskDialog(
     task: ServiceTask,
+    defaultPhone: String,
     actionState: NetworkResult<Unit>?,
-    onSave: (String, String, String, String, String, Uri?) -> Unit,
+    onSave: (String, String, String, String, String, Uri?, String, String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val roofTypes = listOf("مسطح خرساني", "سقف مائل", "هنجر / صاج", "أرضي")
+    val priorities = listOf("low" to "منخفضة", "medium" to "متوسطة", "high" to "عاجلة")
+
     var location by rememberSaveable(task.id) { mutableStateOf(task.location) }
+    var phone by rememberSaveable(task.id) { mutableStateOf(task.clientPhone?.takeIf { it.isNotBlank() } ?: defaultPhone) }
     var systemDetails by rememberSaveable(task.id) { mutableStateOf(task.systemDetails) }
+    var roofType by rememberSaveable(task.id) { mutableStateOf(task.roofType.ifBlank { roofTypes.first() }) }
     var issueType by rememberSaveable(task.id) { mutableStateOf(task.issueType) }
+    var priority by rememberSaveable(task.id) { mutableStateOf(task.priority.ifBlank { "medium" }) }
     var description by rememberSaveable(task.id) { mutableStateOf(task.description) }
     var requestedDate by rememberSaveable(task.id) { mutableStateOf(task.requestedDate) }
     var newImageUri by remember { mutableStateOf<Uri?>(null) }
@@ -722,6 +733,33 @@ private fun EditServiceTaskDialog(
                         label = { Text("نوع المشكلة") },
                         modifier = Modifier.fillMaxWidth().testTag("edit_task_issue_input")
                     )
+                    Text("الأولوية", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        priorities.forEach { (apiVal, label) ->
+                            FilterChip(
+                                selected = priority == apiVal,
+                                onClick = { priority = apiVal },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                } else {
+                    Text("نوع السطح", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        roofTypes.forEach { option ->
+                            FilterChip(
+                                selected = roofType == option,
+                                onClick = { roofType = option },
+                                label = { Text(option) }
+                            )
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = description,
@@ -737,12 +775,21 @@ private fun EditServiceTaskDialog(
                     modifier = Modifier.fillMaxWidth().testTag("edit_task_location_input")
                 )
                 OutlinedTextField(
-                    value = requestedDate,
-                    onValueChange = { requestedDate = it },
-                    label = { Text("التاريخ المفضل") },
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("رقم الهاتف") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("edit_task_date_input")
+                    modifier = Modifier.fillMaxWidth().testTag("edit_task_phone_input")
                 )
+                if (!isMaintenance) {
+                    OutlinedTextField(
+                        value = requestedDate,
+                        onValueChange = { requestedDate = it },
+                        label = { Text("التاريخ المفضل") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_task_date_input")
+                    )
+                }
                 SingleImagePickerField(
                     label = if (isMaintenance) "تغيير / إضافة صورة للعطل" else "تغيير / إضافة صورة لموقع التركيب",
                     selectedUri = newImageUri,
@@ -753,7 +800,7 @@ private fun EditServiceTaskDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(location, systemDetails, issueType, description, requestedDate, newImageUri) },
+                onClick = { onSave(location, systemDetails, issueType, description, requestedDate, newImageUri, phone, roofType, priority) },
                 enabled = !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
                 modifier = Modifier.testTag("edit_task_save_button")

@@ -691,10 +691,11 @@ class NetworkClientFactory(
                                 } else if (path.endsWith(PhpEndpointContract.FILE_SOLAR_DESIGNS) && mutableObj.containsKey("id")) {
                                     val wrapper = mutableMapOf<String, Any?>()
                                     listOf(
-                                        "id", "title", "total_load_watts", "daily_consumption_kwh",
-                                        "daily_kwh", "recommended_kw", "system_kwp", "panel_count",
-                                        "panel_watts", "battery_capacity_wh", "battery_count",
-                                        "inverter_watts", "assumptions_note", "created_at"
+                                        "id", "design_name", "title", "total_load_watts", "daily_consumption_kwh",
+                                        "daily_kwh", "recommended_kw", "system_kwp", "panels_count", "panel_count",
+                                        "panel_watts", "battery_capacity_wh", "batteries_count", "battery_count",
+                                        "inverter_size_kw", "inverter_watts", "estimated_cost",
+                                        "appliances", "notes", "assumptions_note", "created_at"
                                     ).forEach { key ->
                                         if (mutableObj.containsKey(key)) wrapper[key] = mutableObj[key]
                                     }

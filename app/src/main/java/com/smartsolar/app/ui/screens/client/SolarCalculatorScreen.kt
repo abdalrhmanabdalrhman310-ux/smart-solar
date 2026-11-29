@@ -819,6 +819,9 @@ fun SolarCalculatorScreen(
                     CalcMetricRow("الألواح الشمسية", "${design.panelCount} لوح (${design.panelWatts}W)")
                     CalcMetricRow("سعة البطاريات", "${"%.2f".format(design.batteryCapacityWh / 1000.0)} kWh (${design.batteryCount} بطارية)")
                     CalcMetricRow("قدرة الانفرتر", "${design.inverterWatts} واط")
+                    if (design.estimatedCostYer > 0.0) {
+                        CalcMetricRow("التكلفة التقديرية", com.smartsolar.app.domain.model.YemenLocaleUtils.formatYer(design.estimatedCostYer))
+                    }
                     if (design.assumptionsNote.isNotBlank()) {
                         Text(
                             text = "الافتراضات: ${design.assumptionsNote}",

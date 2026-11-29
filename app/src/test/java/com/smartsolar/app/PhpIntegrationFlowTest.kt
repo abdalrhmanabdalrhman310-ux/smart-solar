@@ -333,22 +333,26 @@ class PhpIntegrationFlowTest {
         assertTrue(availEngs is NetworkResult.Success)
         assertTrue(recordedRequests.any { it.contains("engineers.php") && it.contains("available=1") })
 
-        val statusRes = container.servicesRepository.updateEngineerAvailability(EngineerAvailability.BUSY)
+        val statusRes = container.servicesRepository.updateEngineerAvailability(EngineerAvailability.UNAVAILABLE)
         assertTrue(statusRes is NetworkResult.Success)
-        assertEquals(EngineerAvailability.BUSY, (statusRes as NetworkResult.Success).data)
+        assertEquals(EngineerAvailability.UNAVAILABLE, (statusRes as NetworkResult.Success).data)
+        assertEquals("inactive", engineerAvailabilityOnServer)
 
-        // 2. installations.php address & system_capacity + accept_task + engineer_notes
+        // 2. installations.php address & system_capacity + preferred_engineer_id + accept_task + update_status(completed)
         val instRes = container.servicesRepository.createInstallationRequest(
             location = "صنعاء - شارع الخمسين",
             systemDetails = "5 kWp",
             description = "تركيب منظومة منزلية",
             requestedDate = "2026-12-01",
-            engineerId = 10L
+            engineerId = 10L,
+            phone = "777123456",
+            roofType = "مسطح خرساني"
         )
         assertTrue(instRes is NetworkResult.Success)
         val createdTask = (instRes as NetworkResult.Success).data
         assertEquals("صنعاء - شارع الخمسين", createdTask.location)
         assertEquals("5 kWp", createdTask.systemDetails)
+        assertEquals(10L, createdTask.engineerId)
 
         val acceptRes = container.servicesRepository.updateTaskStatus(
             task = createdTask,
@@ -359,21 +363,42 @@ class PhpIntegrationFlowTest {
         assertTrue(acceptRes is NetworkResult.Success)
         assertEquals("تم استلام المهمة", (acceptRes as NetworkResult.Success).data.technicalReport)
 
-        // 3. maintenance.php issue_title, issue_description, address
+        // 3. maintenance.php issue_title, issue_description, address, phone, priority, preferred_engineer_id
         val maintRes = container.servicesRepository.createMaintenanceRequest(
             systemDetails = "3 kWp",
             issueType = "عطل في الانفرتر",
             faultDetails = "لا يشحن البطاريات",
             location = "عدن - المنصورة",
             requestedDate = "2026-12-02",
-            engineerId = 10L
+            engineerId = 10L,
+            phone = "777123456",
+            priority = "high"
         )
         assertTrue(maintRes is NetworkResult.Success)
         val maintTask = (maintRes as NetworkResult.Success).data
         assertEquals("عطل في الانفرتر", maintTask.issueType)
-        assertEquals("لا يشحن البطاريات", maintTask.description)
+        assertTrue(maintTask.description.contains("لا يشحن البطاريات"))
 
-        // 4. solar_designs.php daily_consumption_kwh & recommended_kw save + list
+        // Complete both via update_status (completed for install, resolved for maintenance)
+        val completeInst = container.servicesRepository.updateTaskStatus(
+            task = createdTask,
+            action = "update_status",
+            newStatus = TaskStatus.COMPLETED,
+            technicalReport = "تم التركيب"
+        )
+        assertTrue(completeInst is NetworkResult.Success)
+        assertEquals(TaskStatus.COMPLETED, (completeInst as NetworkResult.Success).data.status)
+
+        val completeMaint = container.servicesRepository.updateTaskStatus(
+            task = maintTask,
+            action = "update_status",
+            newStatus = TaskStatus.COMPLETED,
+            technicalReport = "تم الإصلاح"
+        )
+        assertTrue(completeMaint is NetworkResult.Success)
+        assertEquals(TaskStatus.COMPLETED, (completeMaint as NetworkResult.Success).data.status)
+
+        // 4. solar_designs.php design_name, daily_consumption_kwh & recommended_kw, panels_count, batteries_count, inverter_size_kw save + list
         val design = SolarDesignResult(
             totalLoadWatts = 2000.0,
             dailyConsumptionKwh = 10.0,
@@ -389,8 +414,9 @@ class PhpIntegrationFlowTest {
             assumptions = SolarAssumptions()
         )
         val savedDesign = container.servicesRepository.saveSolarDesign("منزل صنعاء", design)
-        assertTrue(savedDesign is NetworkResult.Success)
-        assertEquals(10.0, (savedDesign as NetworkResult.Success).data.dailyKwh, 0.01)
+        assertTrue("Expected design save success, got $savedDesign", savedDesign is NetworkResult.Success)
+        assertEquals("منزل صنعاء", (savedDesign as NetworkResult.Success).data.title)
+        assertEquals(10.0, savedDesign.data.dailyKwh, 0.01)
 
         val fetchedDesigns = container.servicesRepository.fetchSavedSolarDesigns()
         assertTrue(fetchedDesigns is NetworkResult.Success)
@@ -503,15 +529,32 @@ class PhpIntegrationFlowTest {
         val engTasks = (engTasksRes as NetworkResult.Success).data
         assertEquals(2, engTasks.size)
 
-        engVm.updateAvailability(EngineerAvailability.BUSY)
+        engVm.updateAvailability(EngineerAvailability.UNAVAILABLE)
         attempts = 0
         while (engVm.availabilityUpdateResult.value is NetworkResult.Loading && attempts < 50) {
             kotlinx.coroutines.delay(20)
             attempts++
         }
-        assertEquals(EngineerAvailability.BUSY, engVm.availabilityState.value)
+        assertEquals(EngineerAvailability.UNAVAILABLE, engVm.availabilityState.value)
 
-        // 3. Delete installation & maintenance requests
+        // Completing a task via EngineerViewModel sends action=update_status (never action=complete)
+        engVm.updateTaskProgress(
+            task = instTask,
+            newStatus = TaskStatus.COMPLETED,
+            report = "مكتمل بالكامل",
+            currentUserId = 101L,
+            currentEngineerId = 10L,
+            currentEmail = "adel@solar.test"
+        )
+        attempts = 0
+        while (engVm.taskActionResult.value is NetworkResult.Loading && attempts < 50) {
+            kotlinx.coroutines.delay(20)
+            attempts++
+        }
+        assertTrue(engVm.taskActionResult.value is NetworkResult.Success)
+        assertEquals(TaskStatus.COMPLETED, (engVm.taskActionResult.value as NetworkResult.Success).data.status)
+
+        // 3. Delete installation & maintenance requests (supported OR graceful cancel fallback)
         val delMaint = container.servicesRepository.deleteMaintenanceRequest(maintTask.id)
         assertTrue(delMaint is NetworkResult.Success)
         val delInst = container.servicesRepository.deleteInstallationRequest(instTask.id)
@@ -863,7 +906,10 @@ class PhpIntegrationFlowTest {
             "create" -> {
                 val addr = fields?.get("address") ?: body!!.getString("address")
                 val cap = fields?.get("system_capacity") ?: body!!.getString("system_capacity")
-                val engId = fields?.get("engineer_id")?.toLongOrNull() ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
+                val engId = fields?.get("preferred_engineer_id")?.toLongOrNull()
+                    ?: fields?.get("engineer_id")?.toLongOrNull()
+                    ?: body?.optLong("preferred_engineer_id", 0L)?.takeIf { it > 0L }
+                    ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
                 val imgUrl = if (fields != null) "uploads/install_img_77.png" else ""
                 val item = JSONObject()
                     .put("id", 77)
@@ -871,7 +917,7 @@ class PhpIntegrationFlowTest {
                     .put("system_capacity", cap)
                     .put("status", "pending")
                     .put("image_url", imgUrl)
-                if (engId != null) item.put("engineer_id", engId)
+                if (engId != null) item.put("preferred_engineer_id", engId)
                 storedInstallations.removeAll { it.optLong("id") == 77L }
                 storedInstallations.add(item)
                 Triple(200, JSONObject().put("ok", true).put("data", item), null)
@@ -888,6 +934,14 @@ class PhpIntegrationFlowTest {
                 val targetId = body!!.optLong("id")
                 storedInstallations.removeAll { it.optLong("id") == targetId }
                 Triple(200, JSONObject().put("ok", true).put("data", true), null)
+            }
+            "update_status" -> {
+                val targetId = body!!.optLong("id")
+                val st = body.getString("status")
+                val notes = body.optString("engineer_notes")
+                val item = storedInstallations.firstOrNull { it.optLong("id") == targetId } ?: JSONObject().put("id", targetId)
+                item.put("status", st).put("engineer_notes", notes)
+                Triple(200, JSONObject().put("ok", true).put("data", item), null)
             }
             else -> {
                 assertEquals("accept_task", action)
@@ -930,11 +984,23 @@ class PhpIntegrationFlowTest {
                 storedMaintenance.removeAll { it.optLong("id") == targetId }
                 Triple(200, JSONObject().put("ok", true).put("data", true), null)
             }
+            "update_status" -> {
+                val targetId = body!!.optLong("id")
+                val st = body.getString("status")
+                assertEquals("resolved", st)
+                val notes = body.optString("engineer_notes")
+                val item = storedMaintenance.firstOrNull { it.optLong("id") == targetId } ?: JSONObject().put("id", targetId)
+                item.put("status", st).put("engineer_notes", notes)
+                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+            }
             else -> {
                 val title = fields?.get("issue_title") ?: body!!.getString("issue_title")
                 val desc = fields?.get("issue_description") ?: body!!.getString("issue_description")
                 val addr = fields?.get("address") ?: body!!.getString("address")
-                val engId = fields?.get("engineer_id")?.toLongOrNull() ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
+                val engId = fields?.get("preferred_engineer_id")?.toLongOrNull()
+                    ?: fields?.get("engineer_id")?.toLongOrNull()
+                    ?: body?.optLong("preferred_engineer_id", 0L)?.takeIf { it > 0L }
+                    ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
                 val imgUrl = if (fields != null) "uploads/maint_img_88.png" else ""
                 val item = JSONObject()
                     .put("id", 88)
@@ -942,7 +1008,7 @@ class PhpIntegrationFlowTest {
                     .put("issue_description", desc)
                     .put("address", addr)
                     .put("image_url", imgUrl)
-                if (engId != null) item.put("engineer_id", engId)
+                if (engId != null) item.put("preferred_engineer_id", engId)
                 storedMaintenance.removeAll { it.optLong("id") == 88L }
                 storedMaintenance.add(item)
                 Triple(200, JSONObject().put("ok", true).put("data", item), null)
@@ -958,6 +1024,10 @@ class PhpIntegrationFlowTest {
                 storedDesigns.removeAll { it.optLong("id") == id }
                 return Triple(200, JSONObject().put("ok", true).put("data", true), null)
             }
+            val designName = body.optString("design_name").trim()
+            if (designName.isEmpty() || !body.has("daily_consumption_kwh")) {
+                return Triple(422, JSONObject().put("ok", false).put("message", "يرجى إدخال اسم التصميم وحساب الاستهلاك اليومي."), null)
+            }
             val kwh = body.getDouble("daily_consumption_kwh")
             val kw = body.getDouble("recommended_kw")
             Triple(
@@ -966,16 +1036,21 @@ class PhpIntegrationFlowTest {
                     "ok", true
                 ).put(
                     "data",
-                    JSONObject().put("id", 15).put("title", body.getString("title"))
+                    JSONObject().put("id", 15).put("design_name", designName)
                         .put("daily_consumption_kwh", kwh).put("recommended_kw", kw)
+                        .put("panels_count", body.optInt("panels_count"))
+                        .put("batteries_count", body.optInt("batteries_count"))
+                        .put("inverter_size_kw", body.optDouble("inverter_size_kw"))
+                        .put("estimated_cost", body.optDouble("estimated_cost"))
                 ),
                 null
             )
         } else {
             val arr = JSONArray().put(
-                JSONObject().put("id", 15).put("title", "منزل صنعاء")
+                JSONObject().put("id", 15).put("design_name", "منزل صنعاء")
                     .put("daily_consumption_kwh", 10.0).put("recommended_kw", 2.6)
-                    .put("panel_count", 5).put("panel_watts", 550)
+                    .put("panels_count", 5).put("panel_watts", 550)
+                    .put("batteries_count", 2).put("inverter_size_kw", 3.0)
             )
             Triple(200, JSONObject().put("ok", true).put("data", arr), null)
         }

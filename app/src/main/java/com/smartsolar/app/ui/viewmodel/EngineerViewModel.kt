@@ -52,7 +52,8 @@ class EngineerViewModel(
     fun loadAssignedTasks(
         currentUserId: Long,
         currentEngineerId: Long = 0L,
-        currentEmail: String = ""
+        currentEmail: String = "",
+        currentFullName: String = ""
     ) {
         viewModelScope.launch {
             _tasksState.value = NetworkResult.Loading
@@ -60,20 +61,23 @@ class EngineerViewModel(
                 cachedResolvedEngineerId = currentEngineerId
             }
 
-            // Resolve engineer profile id (engineers.id) if session only carries users.id
-            if (cachedResolvedEngineerId <= 0L) {
-                val engRes = servicesRepository.fetchEngineers()
-                if (engRes is NetworkResult.Success) {
-                    val matched = engRes.data.firstOrNull { eng ->
+            var resolvedName = currentFullName.trim()
+            val engRes = servicesRepository.fetchEngineers()
+            if (engRes is NetworkResult.Success) {
+                val matched = engRes.data.firstOrNull { eng ->
+                    (currentEngineerId > 0L && eng.id == currentEngineerId) ||
                         (currentUserId > 0L && (eng.userId == currentUserId || eng.id == currentUserId)) ||
-                            (currentEmail.isNotBlank() && eng.email.equals(currentEmail, ignoreCase = true))
+                        (currentEmail.isNotBlank() && eng.email.equals(currentEmail.trim(), ignoreCase = true)) ||
+                        (resolvedName.isNotBlank() && eng.fullName.equals(resolvedName, ignoreCase = true))
+                }
+                if (matched != null) {
+                    cachedResolvedEngineerId = matched.id
+                    if (matched.fullName.isNotBlank()) {
+                        resolvedName = matched.fullName
                     }
-                    if (matched != null) {
-                        cachedResolvedEngineerId = matched.id
-                        if (_availabilityUpdateResult.value !is NetworkResult.Loading) {
-                            _availabilityState.value = matched.availability
-                            sessionPreferences?.updateEngineerAvailabilityInSession(matched.availability)
-                        }
+                    if (_availabilityUpdateResult.value !is NetworkResult.Loading) {
+                        _availabilityState.value = matched.availability
+                        sessionPreferences?.updateEngineerAvailabilityInSession(matched.availability)
                     }
                 }
             }
@@ -88,6 +92,7 @@ class EngineerViewModel(
                             task.engineerId == currentUserId ||
                             (effectiveEngineerId > 0L && task.engineerId == effectiveEngineerId) ||
                             (task.engineerUserId != null && task.engineerUserId == currentUserId) ||
+                            (resolvedName.isNotBlank() && task.engineerName.equals(resolvedName, ignoreCase = true)) ||
                             effectiveEngineerId == 0L
                     }
                     _tasksState.value = NetworkResult.Success(scoped)
@@ -104,6 +109,13 @@ class EngineerViewModel(
 
     fun updateAvailability(newAvailability: EngineerAvailability) {
         if (_availabilityUpdateResult.value is NetworkResult.Loading) return
+        if (newAvailability == EngineerAvailability.BUSY) {
+            _availabilityUpdateResult.value = NetworkResult.Error(
+                type = com.smartsolar.app.data.remote.NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "حالة «مشغول» يحددها النظام تلقائياً عند وجود مهمة نشطة؛ يمكنك التبديل يدوياً بين «متاح» و«غير نشط»."
+            )
+            return
+        }
         viewModelScope.launch {
             _availabilityUpdateResult.value = NetworkResult.Loading
             val res = servicesRepository.updateEngineerAvailability(newAvailability)
@@ -123,7 +135,8 @@ class EngineerViewModel(
         task: ServiceTask,
         currentUserId: Long,
         currentEngineerId: Long = 0L,
-        currentEmail: String = ""
+        currentEmail: String = "",
+        currentFullName: String = ""
     ) {
         performTaskUpdate(
             task = task,
@@ -132,7 +145,8 @@ class EngineerViewModel(
             report = task.technicalReport,
             currentUserId = currentUserId,
             currentEngineerId = currentEngineerId,
-            currentEmail = currentEmail
+            currentEmail = currentEmail,
+            currentFullName = currentFullName
         )
     }
 
@@ -142,14 +156,19 @@ class EngineerViewModel(
         report: String,
         currentUserId: Long,
         currentEngineerId: Long = 0L,
-        currentEmail: String = ""
+        currentEmail: String = "",
+        currentFullName: String = ""
     ) {
-        val action = if (newStatus == TaskStatus.COMPLETED) {
-            com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_COMPLETE_TASK
-        } else {
-            com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_UPDATE_STATUS
-        }
-        performTaskUpdate(task, action, newStatus, report, currentUserId, currentEngineerId, currentEmail)
+        performTaskUpdate(
+            task = task,
+            action = com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_UPDATE_STATUS,
+            newStatus = newStatus,
+            report = report,
+            currentUserId = currentUserId,
+            currentEngineerId = currentEngineerId,
+            currentEmail = currentEmail,
+            currentFullName = currentFullName
+        )
     }
 
     private fun performTaskUpdate(
@@ -159,14 +178,15 @@ class EngineerViewModel(
         report: String,
         currentUserId: Long,
         currentEngineerId: Long,
-        currentEmail: String
+        currentEmail: String,
+        currentFullName: String
     ) {
         viewModelScope.launch {
             _taskActionResult.value = NetworkResult.Loading
             val res = servicesRepository.updateTaskStatus(task, action, newStatus, report)
             if (res is NetworkResult.Success) {
                 _selectedTask.value = res.data
-                loadAssignedTasks(currentUserId, currentEngineerId, currentEmail)
+                loadAssignedTasks(currentUserId, currentEngineerId, currentEmail, currentFullName)
             }
             _taskActionResult.value = res
         }

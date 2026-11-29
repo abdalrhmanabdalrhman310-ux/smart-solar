@@ -3,13 +3,13 @@ package com.smartsolar.app.domain.model
 enum class EngineerAvailability(val apiValue: String, val arabicLabel: String) {
     AVAILABLE("available", "متاح"),
     BUSY("busy", "مشغول"),
-    UNAVAILABLE("unavailable", "غير متاح");
+    UNAVAILABLE("inactive", "غير نشط");
 
     companion object {
         fun fromApi(value: String?): EngineerAvailability {
             return when (value?.trim()?.lowercase()) {
                 "busy", "occupied", "مشغول" -> BUSY
-                "unavailable", "offline", "inactive", "غير متاح" -> UNAVAILABLE
+                "unavailable", "offline", "inactive", "غير متاح", "غير نشط" -> UNAVAILABLE
                 else -> AVAILABLE
             }
         }
@@ -59,10 +59,10 @@ enum class TaskStatus(val apiValue: String, val arabicLabel: String) {
     companion object {
         fun fromApi(value: String?): TaskStatus {
             return when (value?.trim()?.lowercase()) {
-                "accepted", "approved", "مقبول" -> ACCEPTED
+                "accepted", "engineer_accepted", "approved", "مقبول" -> ACCEPTED
                 "in_progress", "working", "active", "قيد التنفيذ" -> IN_PROGRESS
                 "completed", "done", "finished", "resolved", "مكتمل" -> COMPLETED
-                "cancelled", "rejected", "ملغي" -> CANCELLED
+                "cancelled", "canceled", "rejected", "ملغي" -> CANCELLED
                 else -> PENDING
             }
         }
@@ -83,6 +83,8 @@ data class ServiceTask(
     val clientPhone: String? = null, // Only shown when permitted by PHP policy
     val location: String = "",
     val systemDetails: String = "",
+    val roofType: String = "",
+    val priority: String = "medium",
     val issueType: String = "",
     val description: String = "",
     val engineerId: Long? = null,

@@ -231,19 +231,68 @@ class CatalogRepository(
         }
         return when (result) {
             is NetworkResult.Success -> {
-                if (!result.data.isOperationSuccess()) {
-                    NetworkResult.Error(
-                        type = NetworkErrorType.SERVER_ERROR,
-                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف الطلب." },
-                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
-                    )
-                } else {
+                if (result.data.isOperationSuccess()) {
                     NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف الطلب بنجاح." })
+                } else {
+                    val msg = result.data.resolvedMessage()
+                    if (isUnsupportedActionText(msg)) {
+                        cancelOrderFallback(orderId)
+                    } else {
+                        NetworkResult.Error(
+                            type = NetworkErrorType.SERVER_ERROR,
+                            arabicMessage = msg.ifBlank { "تعذر حذف الطلب." },
+                            phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                        )
+                    }
                 }
             }
-            is NetworkResult.Error -> result
+            is NetworkResult.Error -> {
+                if (isUnsupportedActionText("${result.arabicMessage} ${result.technicalDetail}")) {
+                    cancelOrderFallback(orderId)
+                } else {
+                    result
+                }
+            }
             NetworkResult.Loading -> NetworkResult.Loading
         }
+    }
+
+    private suspend fun cancelOrderFallback(orderId: Long): NetworkResult<Unit> {
+        val fallback = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.updateOrderStatus(
+                com.smartsolar.app.data.remote.UpdateTaskStatusRequestDto(
+                    action = PhpEndpointContract.ACTION_UPDATE_STATUS,
+                    id = orderId,
+                    status = OrderStatus.CANCELLED.apiValue,
+                    engineerNotes = ""
+                )
+            )
+        }
+        return when (fallback) {
+            is NetworkResult.Success -> {
+                if (fallback.data.isOperationSuccess()) {
+                    NetworkResult.Success(Unit, fallback.data.resolvedMessage().ifBlank { "تم إلغاء الطلب بنجاح." })
+                } else {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = fallback.data.resolvedMessage().ifBlank { "تعذر إلغاء أو حذف الطلب." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                }
+            }
+            is NetworkResult.Error -> fallback
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    private fun isUnsupportedActionText(raw: String): Boolean {
+        val normalized = raw.trim().lowercase()
+        return normalized.contains("غير مدعوم") ||
+            normalized.contains("إجراء غير") ||
+            normalized.contains("unsupported") ||
+            normalized.contains("invalid action") ||
+            normalized.contains("unknown action") ||
+            normalized.contains("not allowed")
     }
 
     suspend fun saveVendorProduct(

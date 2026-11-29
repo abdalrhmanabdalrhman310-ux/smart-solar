@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 data class BatchApplianceDraft(
     val id: String,
@@ -393,7 +396,10 @@ class ClientViewModel(
         issueType: String,
         description: String,
         requestedDate: String,
-        newImageUri: Uri?
+        newImageUri: Uri?,
+        phone: String = task.clientPhone.orEmpty(),
+        roofType: String = task.roofType.ifBlank { "مسطح خرساني" },
+        priority: String = task.priority.ifBlank { "medium" }
     ) {
         if (location.trim().length < 3 || systemDetails.trim().length < 3) {
             _serviceTaskActionState.value = NetworkResult.Error(
@@ -402,6 +408,19 @@ class ClientViewModel(
             )
             return
         }
+        val cleanedPhone = if (phone.isBlank()) {
+            ""
+        } else {
+            if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
+                _serviceTaskActionState.value = NetworkResult.Error(
+                    NetworkErrorType.VALIDATION_ERROR,
+                    "يرجى إدخال رقم هاتف يمني صحيح للتواصل (مثال: 777123456)."
+                )
+                return
+            }
+            YemenLocaleUtils.cleanPhone(phone)
+        }
+        val effectiveDate = requestedDate.trim().ifBlank { defaultTomorrowDate() }
         viewModelScope.launch {
             _serviceTaskActionState.value = NetworkResult.Loading
             val res = if (task.serviceType == ServiceType.INSTALLATION) {
@@ -410,8 +429,12 @@ class ClientViewModel(
                     location = location,
                     systemDetails = systemDetails,
                     description = description,
-                    requestedDate = requestedDate,
-                    siteImageUri = newImageUri
+                    requestedDate = effectiveDate,
+                    siteImageUri = newImageUri,
+                    phone = cleanedPhone,
+                    roofType = roofType,
+                    engineerId = task.engineerId,
+                    currentStatus = task.status
                 )
             } else {
                 servicesRepository.updateMaintenanceRequest(
@@ -420,8 +443,12 @@ class ClientViewModel(
                     issueType = issueType,
                     faultDetails = description,
                     location = location,
-                    requestedDate = requestedDate,
-                    faultImageUri = newImageUri
+                    requestedDate = effectiveDate,
+                    faultImageUri = newImageUri,
+                    phone = cleanedPhone,
+                    priority = priority,
+                    engineerId = task.engineerId,
+                    currentStatus = task.status
                 )
             }
             when (res) {
@@ -646,7 +673,7 @@ class ClientViewModel(
         }
         viewModelScope.launch {
             _saveDesignState.value = NetworkResult.Loading
-            val res = servicesRepository.saveSolarDesign(title, result)
+            val res = servicesRepository.saveSolarDesign(title, result, _appliances.value)
             _saveDesignState.value = res
             if (res is NetworkResult.Success) {
                 loadSavedSolarDesigns()
@@ -733,7 +760,9 @@ class ClientViewModel(
         systemDetails: String,
         description: String,
         requestedDate: String,
-        siteImageUri: Uri? = null
+        siteImageUri: Uri? = null,
+        phone: String = "",
+        roofType: String = "مسطح خرساني"
     ) {
         if (location.trim().length < 3 || systemDetails.trim().length < 3) {
             _installationSubmitState.value = NetworkResult.Error(
@@ -742,15 +771,33 @@ class ClientViewModel(
             )
             return
         }
+        if (phone.isBlank()) {
+            _installationSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال رقم الهاتف للتواصل."
+            )
+            return
+        }
+        if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
+            _installationSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال رقم هاتف يمني صحيح للتواصل (مثال: 777123456)."
+            )
+            return
+        }
+        val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
+        val effectiveDate = requestedDate.trim().ifBlank { defaultTomorrowDate() }
         viewModelScope.launch {
             _installationSubmitState.value = NetworkResult.Loading
             val res = servicesRepository.createInstallationRequest(
                 location = location,
                 systemDetails = systemDetails,
                 description = description,
-                requestedDate = requestedDate,
+                requestedDate = effectiveDate,
                 engineerId = _selectedEngineerForRequest.value?.id,
-                siteImageUri = siteImageUri
+                siteImageUri = siteImageUri,
+                phone = cleanedPhone,
+                roofType = roofType
             )
             if (res is NetworkResult.Success) {
                 loadClientServiceRequests()
@@ -769,7 +816,9 @@ class ClientViewModel(
         faultDetails: String,
         location: String,
         requestedDate: String,
-        faultImageUri: Uri? = null
+        faultImageUri: Uri? = null,
+        phone: String = "",
+        priority: String = "medium"
     ) {
         if (systemDetails.trim().length < 3 || faultDetails.trim().length < 5 || location.trim().length < 3) {
             _maintenanceSubmitState.value = NetworkResult.Error(
@@ -778,6 +827,21 @@ class ClientViewModel(
             )
             return
         }
+        if (phone.isBlank()) {
+            _maintenanceSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال رقم الهاتف للتواصل."
+            )
+            return
+        }
+        if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
+            _maintenanceSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال رقم هاتف يمني صحيح للتواصل (مثال: 777123456)."
+            )
+            return
+        }
+        val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
         viewModelScope.launch {
             _maintenanceSubmitState.value = NetworkResult.Loading
             val res = servicesRepository.createMaintenanceRequest(
@@ -787,7 +851,9 @@ class ClientViewModel(
                 location = location,
                 requestedDate = requestedDate,
                 engineerId = _selectedEngineerForRequest.value?.id,
-                faultImageUri = faultImageUri
+                faultImageUri = faultImageUri,
+                phone = cleanedPhone,
+                priority = priority
             )
             if (res is NetworkResult.Success) {
                 loadClientServiceRequests()
@@ -798,6 +864,12 @@ class ClientViewModel(
 
     fun clearMaintenanceSubmitState() {
         _maintenanceSubmitState.value = null
+    }
+
+    private fun defaultTomorrowDate(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_MONTH, 1)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
     }
 
     // Ratings

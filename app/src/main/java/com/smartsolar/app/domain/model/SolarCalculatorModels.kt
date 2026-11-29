@@ -59,6 +59,7 @@ data class SavedSolarDesign(
     val batteryCapacityWh: Double,
     val batteryCount: Int,
     val inverterWatts: Int,
+    val estimatedCostYer: Double = 0.0,
     val assumptionsNote: String,
     val createdAt: String = ""
 )

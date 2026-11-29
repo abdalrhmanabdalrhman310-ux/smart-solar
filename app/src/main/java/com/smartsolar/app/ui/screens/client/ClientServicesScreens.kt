@@ -24,11 +24,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkErrorType
@@ -91,6 +94,7 @@ import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
 import com.smartsolar.app.ui.viewmodel.ClientViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InstallationRequestScreen(
     session: UserSession,
@@ -104,8 +108,11 @@ fun InstallationRequestScreen(
     val draftSystemDetails by clientViewModel.draftInstallationSystemDetails.collectAsState()
     val submitState by clientViewModel.installationSubmitState.collectAsState()
 
+    val roofTypes = listOf("مسطح خرساني", "سقف مائل", "هنجر / صاج", "أرضي")
     var location by rememberSaveable(session.address) { mutableStateOf(session.address) }
+    var phone by rememberSaveable(session.phone) { mutableStateOf(session.phone) }
     var systemDetails by rememberSaveable(draftSystemDetails) { mutableStateOf(draftSystemDetails) }
+    var roofType by rememberSaveable { mutableStateOf(roofTypes.first()) }
     var description by rememberSaveable { mutableStateOf("") }
     var requestedDate by rememberSaveable { mutableStateOf("") }
     var siteImageUri by remember { mutableStateOf<Uri?>(null) }
@@ -178,12 +185,40 @@ fun InstallationRequestScreen(
                         )
 
                         OutlinedTextField(
+                            value = phone,
+                            onValueChange = { phone = it },
+                            label = { Text("رقم الهاتف للتواصل") },
+                            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("install_phone_input")
+                        )
+
+                        OutlinedTextField(
                             value = systemDetails,
                             onValueChange = { systemDetails = it },
                             label = { Text("تفاصيل المنظومة (القدرة، عدد الألواح، البطاريات)") },
                             minLines = 2,
                             modifier = Modifier.fillMaxWidth().testTag("install_system_input")
                         )
+
+                        Text("نوع السطح", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            roofTypes.forEach { option ->
+                                FilterChip(
+                                    selected = roofType == option,
+                                    onClick = { roofType = option },
+                                    label = { Text(option) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SolarGreenPrimary,
+                                        selectedLabelColor = SolarWhite
+                                    )
+                                )
+                            }
+                        }
 
                         OutlinedTextField(
                             value = description,
@@ -196,7 +231,7 @@ fun InstallationRequestScreen(
                         OutlinedTextField(
                             value = requestedDate,
                             onValueChange = { requestedDate = it },
-                            label = { Text("التاريخ المفضل (مثال: 2026-12-01)") },
+                            label = { Text("التاريخ المفضل (اختياري، مثال: 2026-12-01)") },
                             leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("install_date_input")
@@ -253,7 +288,9 @@ fun InstallationRequestScreen(
                                         systemDetails = systemDetails,
                                         description = description,
                                         requestedDate = requestedDate,
-                                        siteImageUri = siteImageUri
+                                        siteImageUri = siteImageUri,
+                                        phone = phone,
+                                        roofType = roofType
                                     )
                                 }
                             },
@@ -645,10 +682,13 @@ fun MaintenanceRequestScreen(
         "تنظيف وفحص دوري",
         "عطل آخر"
     )
+    val priorities = listOf("low" to "منخفضة", "medium" to "متوسطة", "high" to "عاجلة")
     var selectedIssueType by rememberSaveable { mutableStateOf(issueTypes.first()) }
+    var selectedPriority by rememberSaveable { mutableStateOf("medium") }
     var systemDetails by rememberSaveable { mutableStateOf("") }
     var faultDetails by rememberSaveable { mutableStateOf("") }
     var location by rememberSaveable(session.address) { mutableStateOf(session.address) }
+    var phone by rememberSaveable(session.phone) { mutableStateOf(session.phone) }
     var requestedDate by rememberSaveable { mutableStateOf("") }
     var faultImageUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -766,9 +806,37 @@ fun MaintenanceRequestScreen(
                         )
 
                         OutlinedTextField(
+                            value = phone,
+                            onValueChange = { phone = it },
+                            label = { Text("رقم الهاتف للتواصل") },
+                            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("maint_phone_input")
+                        )
+
+                        Text("مستوى الأولوية", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            priorities.forEach { (apiVal, label) ->
+                                FilterChip(
+                                    selected = selectedPriority == apiVal,
+                                    onClick = { selectedPriority = apiVal },
+                                    label = { Text(label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SolarGreenPrimary,
+                                        selectedLabelColor = SolarWhite
+                                    )
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
                             value = requestedDate,
                             onValueChange = { requestedDate = it },
-                            label = { Text("التاريخ المفضل للزيارة") },
+                            label = { Text("التاريخ المفضل للزيارة (اختياري)") },
                             leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("maint_date_input")
@@ -823,7 +891,9 @@ fun MaintenanceRequestScreen(
                                         faultDetails = faultDetails,
                                         location = location,
                                         requestedDate = requestedDate,
-                                        faultImageUri = faultImageUri
+                                        faultImageUri = faultImageUri,
+                                        phone = phone,
+                                        priority = selectedPriority
                                     )
                                 }
                             },

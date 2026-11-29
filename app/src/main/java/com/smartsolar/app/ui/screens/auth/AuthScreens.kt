@@ -649,7 +649,7 @@ private fun EngineerRegisterForm(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        EngineerAvailability.entries.forEach { avail ->
+        listOf(EngineerAvailability.AVAILABLE, EngineerAvailability.UNAVAILABLE).forEach { avail ->
             FilterChip(
                 selected = selectedAvailability == avail,
                 onClick = { selectedAvailability = avail },
