@@ -632,6 +632,22 @@ class NetworkClientFactory(
                                 mutableObj["data"] = mapOf("items" to dataVal)
                                 modified = true
                             }
+                            dataVal is Boolean -> {
+                                mutableObj["data"] = emptyMap<String, Any?>()
+                                modified = true
+                            }
+                            dataVal is Number -> {
+                                mutableObj["data"] = mapOf("id" to dataVal)
+                                modified = true
+                            }
+                            dataVal is String -> {
+                                mutableObj["data"] = if (path.endsWith(PhpEndpointContract.FILE_ENGINEERS)) {
+                                    mapOf("status" to dataVal)
+                                } else {
+                                    emptyMap<String, Any?>()
+                                }
+                                modified = true
+                            }
                             dataVal is Map<*, *> && !path.endsWith(PhpEndpointContract.FILE_AUTH) -> {
                                 val entityKeys = setOf(
                                     "product", "order", "engineer",
@@ -650,16 +666,37 @@ class NetworkClientFactory(
                             dataVal == null -> {
                                 val listKeys = listOf(
                                     "products", "orders", "engineers",
-                                    "installations", "maintenance", "tasks",
-                                    "designs", "ratings", "notifications", "items"
+                                    "installations", "maintenance", "tasks", "requests",
+                                    "designs", "solar_designs", "ratings", "notifications", "items"
                                 )
                                 val foundListKey = listKeys.firstOrNull { mutableObj[it] is List<*> }
+                                val entityKeys = setOf(
+                                    "product", "order", "engineer",
+                                    "installation", "maintenance", "task",
+                                    "design", "rating"
+                                )
+                                val foundEntityKey = entityKeys.firstOrNull { mutableObj[it] is Map<*, *> }
                                 if (foundListKey != null) {
                                     val wrapper = mutableMapOf<String, Any?>(
                                         foundListKey to mutableObj[foundListKey]
                                     )
                                     if (mutableObj.containsKey("total_sales")) {
                                         wrapper["total_sales"] = mutableObj["total_sales"]
+                                    }
+                                    mutableObj["data"] = wrapper
+                                    modified = true
+                                } else if (foundEntityKey != null && !path.endsWith(PhpEndpointContract.FILE_AUTH)) {
+                                    mutableObj["data"] = mutableObj[foundEntityKey]
+                                    modified = true
+                                } else if (path.endsWith(PhpEndpointContract.FILE_SOLAR_DESIGNS) && mutableObj.containsKey("id")) {
+                                    val wrapper = mutableMapOf<String, Any?>()
+                                    listOf(
+                                        "id", "title", "total_load_watts", "daily_consumption_kwh",
+                                        "daily_kwh", "recommended_kw", "system_kwp", "panel_count",
+                                        "panel_watts", "battery_capacity_wh", "battery_count",
+                                        "inverter_watts", "assumptions_note", "created_at"
+                                    ).forEach { key ->
+                                        if (mutableObj.containsKey(key)) wrapper[key] = mutableObj[key]
                                     }
                                     mutableObj["data"] = wrapper
                                     modified = true

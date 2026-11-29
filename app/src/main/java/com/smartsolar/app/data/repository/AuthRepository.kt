@@ -54,7 +54,8 @@ class AuthRepository(
         phone: String,
         city: String,
         password: String,
-        address: String
+        address: String,
+        avatarUri: Uri? = null
     ): NetworkResult<UserSession> {
         val trimmedName = fullName.trim()
         val trimmedEmail = email.trim()
@@ -62,17 +63,44 @@ class AuthRepository(
         val trimmedCity = city.trim()
         val trimmedAddress = address.trim()
 
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-            api.registerCustomer(
-                RegisterCustomerRequestDto(
-                    name = trimmedName,
-                    email = trimmedEmail,
-                    phone = cleanedPhone,
-                    city = trimmedCity,
-                    address = trimmedAddress,
-                    password = password
+        var avatarPart: MultipartBody.Part? = null
+        if (avatarUri != null) {
+            when (val prepared = MultipartUploadHelper.prepareImagePart(context, avatarUri, "avatar")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> avatarPart = prepared.part
+                is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                    type = NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = prepared.arabicReason,
+                    phpEndpoint = PhpEndpointContract.FILE_AUTH,
+                    needsPhpConfirmation = false
                 )
-            )
+            }
+        }
+
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+            if (avatarPart != null) {
+                api.registerCustomerMultipart(
+                    actionQuery = PhpEndpointContract.ACTION_REGISTER_CUSTOMER,
+                    action = MultipartUploadHelper.textPart(PhpEndpointContract.ACTION_REGISTER_CUSTOMER),
+                    name = MultipartUploadHelper.textPart(trimmedName),
+                    email = MultipartUploadHelper.textPart(trimmedEmail),
+                    phone = MultipartUploadHelper.textPart(cleanedPhone),
+                    city = MultipartUploadHelper.textPart(trimmedCity),
+                    address = MultipartUploadHelper.textPart(trimmedAddress),
+                    password = MultipartUploadHelper.textPart(password),
+                    avatar = avatarPart
+                )
+            } else {
+                api.registerCustomer(
+                    RegisterCustomerRequestDto(
+                        name = trimmedName,
+                        email = trimmedEmail,
+                        phone = cleanedPhone,
+                        city = trimmedCity,
+                        address = trimmedAddress,
+                        password = password
+                    )
+                )
+            }
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -318,19 +346,46 @@ class AuthRepository(
         fullName: String,
         phone: String,
         city: String,
-        address: String
+        address: String,
+        avatarUri: Uri? = null
     ): NetworkResult<UserSession> {
         val current = sessionPreferences.getCurrentSession()
         val cleanedPhone = YemenLocaleUtils.cleanPhone(phone)
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
-            api.updateProfile(
-                UpdateProfileRequestDto(
-                    name = fullName.trim(),
-                    phone = cleanedPhone,
-                    city = city.trim(),
-                    address = address.trim()
+
+        var avatarPart: MultipartBody.Part? = null
+        if (avatarUri != null) {
+            when (val prepared = MultipartUploadHelper.prepareImagePart(context, avatarUri, "avatar")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> avatarPart = prepared.part
+                is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                    type = NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = prepared.arabicReason,
+                    phpEndpoint = PhpEndpointContract.FILE_AUTH,
+                    needsPhpConfirmation = false
                 )
-            )
+            }
+        }
+
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_AUTH) {
+            if (avatarPart != null) {
+                api.updateProfileMultipart(
+                    actionQuery = PhpEndpointContract.ACTION_UPDATE_PROFILE,
+                    action = MultipartUploadHelper.textPart(PhpEndpointContract.ACTION_UPDATE_PROFILE),
+                    name = MultipartUploadHelper.textPart(fullName.trim()),
+                    phone = MultipartUploadHelper.textPart(cleanedPhone),
+                    city = MultipartUploadHelper.textPart(city.trim()),
+                    address = MultipartUploadHelper.textPart(address.trim()),
+                    avatar = avatarPart
+                )
+            } else {
+                api.updateProfile(
+                    UpdateProfileRequestDto(
+                        name = fullName.trim(),
+                        phone = cleanedPhone,
+                        city = city.trim(),
+                        address = address.trim()
+                    )
+                )
+            }
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -478,6 +533,7 @@ class AuthRepository(
 
         val session = UserSession(
             userId = userDto?.id ?: userDto?.userId ?: baseFallback?.userId ?: 0L,
+            engineerId = userDto?.engineerId ?: baseFallback?.engineerId ?: 0L,
             fullName = resolvedName,
             email = userDto?.email ?: baseFallback?.email ?: "",
             phone = userDto?.phone ?: baseFallback?.phone ?: "",

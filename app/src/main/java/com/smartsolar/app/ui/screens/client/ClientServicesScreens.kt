@@ -1,5 +1,6 @@
 package com.smartsolar.app.ui.screens.client
 
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +76,7 @@ import com.smartsolar.app.ui.components.GuestAuthPromptCard
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.RatingStarsDisplay
+import com.smartsolar.app.ui.components.SingleImagePickerField
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
@@ -105,6 +108,7 @@ fun InstallationRequestScreen(
     var systemDetails by rememberSaveable(draftSystemDetails) { mutableStateOf(draftSystemDetails) }
     var description by rememberSaveable { mutableStateOf("") }
     var requestedDate by rememberSaveable { mutableStateOf("") }
+    var siteImageUri by remember { mutableStateOf<Uri?>(null) }
 
     Scaffold(
         containerColor = SolarBackground,
@@ -198,6 +202,13 @@ fun InstallationRequestScreen(
                             modifier = Modifier.fillMaxWidth().testTag("install_date_input")
                         )
 
+                        SingleImagePickerField(
+                            label = "صورة لموقع التركيب (اختياري)",
+                            selectedUri = siteImageUri,
+                            onImageSelected = { siteImageUri = it },
+                            testTag = "install_site_image_picker"
+                        )
+
                         // Selected engineer card
                         SolarCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -241,7 +252,8 @@ fun InstallationRequestScreen(
                                         location = location,
                                         systemDetails = systemDetails,
                                         description = description,
-                                        requestedDate = requestedDate
+                                        requestedDate = requestedDate,
+                                        siteImageUri = siteImageUri
                                     )
                                 }
                             },
@@ -638,6 +650,7 @@ fun MaintenanceRequestScreen(
     var faultDetails by rememberSaveable { mutableStateOf("") }
     var location by rememberSaveable(session.address) { mutableStateOf(session.address) }
     var requestedDate by rememberSaveable { mutableStateOf("") }
+    var faultImageUri by remember { mutableStateOf<Uri?>(null) }
 
     Scaffold(
         containerColor = SolarBackground,
@@ -761,6 +774,13 @@ fun MaintenanceRequestScreen(
                             modifier = Modifier.fillMaxWidth().testTag("maint_date_input")
                         )
 
+                        SingleImagePickerField(
+                            label = "صورة للعطل (اختياري)",
+                            selectedUri = faultImageUri,
+                            onImageSelected = { faultImageUri = it },
+                            testTag = "maint_fault_image_picker"
+                        )
+
                         SolarCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -775,11 +795,18 @@ fun MaintenanceRequestScreen(
                                         color = SolarTextSecondary
                                     )
                                 }
-                                OutlinedButton(
-                                    onClick = onSelectEngineer,
-                                    modifier = Modifier.testTag("maint_pick_engineer_button")
-                                ) {
-                                    Text(if (selectedEngineer == null) "اختيار" else "تغيير")
+                                Row {
+                                    if (selectedEngineer != null) {
+                                        IconButton(onClick = { clientViewModel.selectEngineerForRequest(null) }) {
+                                            Icon(Icons.Default.Close, contentDescription = "إلغاء اختيار المهندس")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = onSelectEngineer,
+                                        modifier = Modifier.testTag("maint_pick_engineer_button")
+                                    ) {
+                                        Text(if (selectedEngineer == null) "اختيار" else "تغيير")
+                                    }
                                 }
                             }
                         }
@@ -795,7 +822,8 @@ fun MaintenanceRequestScreen(
                                         issueType = selectedIssueType,
                                         faultDetails = faultDetails,
                                         location = location,
-                                        requestedDate = requestedDate
+                                        requestedDate = requestedDate,
+                                        faultImageUri = faultImageUri
                                     )
                                 }
                             },

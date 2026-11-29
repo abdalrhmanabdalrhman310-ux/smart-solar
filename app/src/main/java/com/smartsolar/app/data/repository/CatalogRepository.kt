@@ -12,6 +12,7 @@ import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.remote.OrderDto
 import com.smartsolar.app.data.remote.PhpEndpointContract
 import com.smartsolar.app.data.remote.ProductDto
+import com.smartsolar.app.data.remote.UpdateOrderRequestDto
 import com.smartsolar.app.domain.model.CartItem
 import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.OrderItem
@@ -170,6 +171,74 @@ class CatalogRepository(
                 } else {
                     val list = (resp.data?.orders ?: resp.data?.items.orEmpty()).map { it.toDomain() }
                     NetworkResult.Success(list to resp.data?.totalSales)
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun updateOrder(
+        orderId: Long,
+        shippingAddress: String,
+        phone: String,
+        notes: String,
+        items: List<OrderItem>
+    ): NetworkResult<Order> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.updateOrder(
+                UpdateOrderRequestDto(
+                    id = orderId,
+                    shippingAddress = shippingAddress.trim(),
+                    phone = phone.trim(),
+                    notes = notes.trim(),
+                    items = items.map { CreateOrderItemRequestDto(it.productId, it.quantity) }
+                )
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تعديل الطلب على الخادم." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else {
+                    val order = resp.data?.toDomain() ?: Order(
+                        id = orderId,
+                        orderNumber = "#$orderId",
+                        shippingAddress = shippingAddress.trim(),
+                        clientPhone = phone.trim(),
+                        notes = notes.trim(),
+                        totalAmount = items.sumOf { it.subtotal },
+                        status = OrderStatus.PENDING,
+                        createdAt = "",
+                        items = items
+                    )
+                    NetworkResult.Success(order, resp.resolvedMessage().ifBlank { "تم تعديل الطلب بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteOrder(orderId: Long): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.deleteOrder(GenericActionRequestDto(action = "delete", id = orderId))
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف الطلب." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف الطلب بنجاح." })
                 }
             }
             is NetworkResult.Error -> result

@@ -1,6 +1,7 @@
 package com.smartsolar.app.ui.screens.engineer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +36,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -93,9 +96,9 @@ fun EngineerHomeScreen(
     val availability by engineerViewModel.availabilityState.collectAsState()
     val availabilityResult by engineerViewModel.availabilityUpdateResult.collectAsState()
 
-    LaunchedEffect(session.userId) {
-        engineerViewModel.syncInitialAvailability(session.availability)
-        engineerViewModel.loadAssignedTasks(session.userId)
+    LaunchedEffect(session.userId, session.engineerId) {
+        engineerViewModel.syncInitialAvailability(session.availability, session.userId)
+        engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email)
     }
 
     val allTasks = (tasksState as? NetworkResult.Success)?.data.orEmpty()
@@ -142,11 +145,13 @@ fun EngineerHomeScreen(
 
                     HorizontalDivider(color = SolarBorderLight)
                     Text("تعديل حالة التوفر:", style = MaterialTheme.typography.titleSmall)
+                    val isUpdatingAvailability = availabilityResult is NetworkResult.Loading
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         EngineerAvailability.entries.forEach { option ->
                             FilterChip(
                                 selected = availability == option,
                                 onClick = { engineerViewModel.updateAvailability(option) },
+                                enabled = !isUpdatingAvailability,
                                 label = { Text(option.arabicLabel) },
                                 modifier = Modifier.testTag("eng_avail_${option.apiValue}"),
                                 colors = FilterChipDefaults.filterChipColors(
@@ -157,6 +162,11 @@ fun EngineerHomeScreen(
                         }
                     }
                     when (val res = availabilityResult) {
+                        NetworkResult.Loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(color = SolarGreenPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("جاري تحديث حالة التوفر...", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                        }
                         is NetworkResult.Success -> InlineResultBanner(res.message, isSuccess = true)
                         is NetworkResult.Error -> InlineResultBanner(res.arabicMessage, isSuccess = false)
                         else -> Unit
@@ -190,7 +200,15 @@ fun EngineerHomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("المهام المسندة إليك", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("المهام المسندة إليك", style = MaterialTheme.typography.titleMedium)
+                    IconButton(
+                        onClick = { engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email) },
+                        modifier = Modifier.testTag("eng_refresh_tasks_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "تحديث المهام", tint = SolarGreenDark)
+                    }
+                }
                 OutlinedButton(onClick = onOpenTasks) {
                     Text("عرض كل المهام")
                 }
@@ -202,7 +220,7 @@ fun EngineerHomeScreen(
             is NetworkResult.Error -> item {
                 ErrorStateView(
                     error = state,
-                    onRetry = { engineerViewModel.loadAssignedTasks(session.userId) },
+                    onRetry = { engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email) },
                     onOpenServerSettings = onOpenServerSettings
                 )
             }
@@ -257,13 +275,25 @@ fun EngineerTasksScreen(
     val tasksState by engineerViewModel.tasksState.collectAsState()
     var statusFilter by rememberSaveable { mutableStateOf<TaskStatus?>(null) }
 
-    LaunchedEffect(session.userId) {
-        engineerViewModel.loadAssignedTasks(session.userId)
+    LaunchedEffect(session.userId, session.engineerId) {
+        engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email)
     }
 
     Scaffold(
         containerColor = SolarBackground,
-        topBar = { SmartSolarTopBar(title = "المهام المسندة") }
+        topBar = {
+            SmartSolarTopBar(
+                title = "المهام المسندة",
+                actions = {
+                    IconButton(
+                        onClick = { engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email) },
+                        modifier = Modifier.testTag("eng_tasks_refresh_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "تحديث المهام")
+                    }
+                }
+            )
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -272,7 +302,10 @@ fun EngineerTasksScreen(
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 FilterChip(
                     selected = statusFilter == null,
                     onClick = { statusFilter = null },
@@ -300,7 +333,7 @@ fun EngineerTasksScreen(
                 NetworkResult.Loading -> LoadingStateView("جاري تحميل المهام...")
                 is NetworkResult.Error -> ErrorStateView(
                     error = state,
-                    onRetry = { engineerViewModel.loadAssignedTasks(session.userId) },
+                    onRetry = { engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email) },
                     onOpenServerSettings = onOpenServerSettings
                 )
                 is NetworkResult.Success -> {
@@ -444,6 +477,25 @@ fun EngineerTaskDetailScreen(
                         }
                         Text("الوصف / العمل المطلوب:", style = MaterialTheme.typography.titleSmall)
                         Text(currentTask.description.ifBlank { "لا يوجد وصف إضافي." }, style = MaterialTheme.typography.bodyMedium, color = SolarTextSecondary)
+                        if (currentTask.imageUrl.isNotBlank()) {
+                            HorizontalDivider(color = SolarBorderLight)
+                            val imgLabel = if (currentTask.serviceType == com.smartsolar.app.domain.model.ServiceType.MAINTENANCE) {
+                                "صورة العطل المرفقة:"
+                            } else {
+                                "صورة موقع التركيب المرفقة:"
+                            }
+                            Text(imgLabel, style = MaterialTheme.typography.titleSmall)
+                            SolarNetworkImage(
+                                imageUrl = currentTask.imageUrl,
+                                contentDescription = imgLabel,
+                                fallbackDrawableRes = R.drawable.img_solar_engineer_service,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .testTag("eng_task_attached_image")
+                            )
+                        }
                     }
                 }
 
@@ -476,7 +528,14 @@ fun EngineerTaskDetailScreen(
 
                         if (currentTask.status == TaskStatus.PENDING && currentTask.canAccept) {
                             Button(
-                                onClick = { engineerViewModel.acceptTask(currentTask, session.userId) },
+                                onClick = {
+                                    engineerViewModel.acceptTask(
+                                        currentTask,
+                                        session.userId,
+                                        session.engineerId,
+                                        session.email
+                                    )
+                                },
                                 enabled = !isUpdating,
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("eng_accept_task_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
@@ -494,7 +553,9 @@ fun EngineerTaskDetailScreen(
                                         currentTask,
                                         TaskStatus.IN_PROGRESS,
                                         technicalReport,
-                                        session.userId
+                                        session.userId,
+                                        session.engineerId,
+                                        session.email
                                     )
                                 },
                                 enabled = !isUpdating,
@@ -513,7 +574,9 @@ fun EngineerTaskDetailScreen(
                                         currentTask,
                                         TaskStatus.COMPLETED,
                                         technicalReport,
-                                        session.userId
+                                        session.userId,
+                                        session.engineerId,
+                                        session.email
                                     )
                                 },
                                 enabled = !isUpdating,
@@ -540,8 +603,10 @@ fun EngineerRatingsScreen(
 ) {
     val ratingsState by engineerViewModel.ratingsState.collectAsState()
 
-    LaunchedEffect(session.userId) {
-        engineerViewModel.loadEngineerRatings(session.userId)
+    val targetEngineerId = session.engineerId.takeIf { it > 0L } ?: session.userId
+
+    LaunchedEffect(session.userId, session.engineerId) {
+        engineerViewModel.loadEngineerRatings(targetEngineerId)
     }
 
     Scaffold(
@@ -584,7 +649,7 @@ fun EngineerRatingsScreen(
                                     color = SolarTextSecondary
                                 )
                                 OutlinedButton(
-                                    onClick = { engineerViewModel.loadEngineerRatings(session.userId) },
+                                    onClick = { engineerViewModel.loadEngineerRatings(targetEngineerId) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("إعادة الفحص")
@@ -594,7 +659,7 @@ fun EngineerRatingsScreen(
                     } else {
                         ErrorStateView(
                             error = state,
-                            onRetry = { engineerViewModel.loadEngineerRatings(session.userId) },
+                            onRetry = { engineerViewModel.loadEngineerRatings(targetEngineerId) },
                             onOpenServerSettings = onOpenServerSettings
                         )
                     }

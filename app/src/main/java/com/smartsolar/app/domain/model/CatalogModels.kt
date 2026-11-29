@@ -94,10 +94,13 @@ data class Order(
     val shippingAddress: String = "",
     val notes: String = "",
     val totalAmount: Double,
+    val sellerTotal: Double? = null,
     val status: OrderStatus,
     val createdAt: String,
     val items: List<OrderItem> = emptyList()
-)
+) {
+    val effectiveSellerTotal: Double get() = sellerTotal ?: totalAmount
+}
 
 data class VendorDashboardStats(
     val totalProducts: Int = 0,

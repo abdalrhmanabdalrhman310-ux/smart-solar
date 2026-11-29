@@ -1,9 +1,12 @@
 package com.smartsolar.app.ui.screens.client
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -56,22 +60,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.Order
+import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.ServiceTask
+import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.TaskStatus
+import com.smartsolar.app.domain.model.UserRole
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.components.EmptyStateView
+import com.smartsolar.app.ui.components.EngineerAvailabilityBadge
 import com.smartsolar.app.ui.components.ErrorStateView
 import com.smartsolar.app.ui.components.GuestAuthPromptCard
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.OrderStatusBadge
+import com.smartsolar.app.ui.components.SingleImagePickerField
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
@@ -99,18 +109,38 @@ fun ClientOrdersScreen(
     onRequireAuth: () -> Unit = {}
 ) {
     val ordersState by clientViewModel.ordersState.collectAsState()
+    val orderActionState by clientViewModel.orderActionState.collectAsState()
     val serviceTasksState by clientViewModel.serviceTasksState.collectAsState()
+    val serviceTaskActionState by clientViewModel.serviceTaskActionState.collectAsState()
     val ratingSubmitState by clientViewModel.ratingSubmitState.collectAsState()
     val locallyRatedKeys by clientViewModel.locallyRatedServiceKeys.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Orders, 1 = Services
     var inspectedOrder by remember { mutableStateOf<Order?>(null) }
+    var editingOrder by remember { mutableStateOf<Order?>(null) }
+    var deletingOrder by remember { mutableStateOf<Order?>(null) }
+    var editingTask by remember { mutableStateOf<ServiceTask?>(null) }
+    var deletingTask by remember { mutableStateOf<ServiceTask?>(null) }
     var ratingTargetTask by remember { mutableStateOf<ServiceTask?>(null) }
 
     LaunchedEffect(session.isAuthenticated) {
         if (session.isAuthenticated) {
             clientViewModel.loadOrders()
             clientViewModel.loadClientServiceRequests()
+        }
+    }
+
+    LaunchedEffect(orderActionState) {
+        if (orderActionState is NetworkResult.Success) {
+            editingOrder = null
+            deletingOrder = null
+        }
+    }
+
+    LaunchedEffect(serviceTaskActionState) {
+        if (serviceTaskActionState is NetworkResult.Success) {
+            editingTask = null
+            deletingTask = null
         }
     }
 
@@ -145,7 +175,10 @@ fun ClientOrdersScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        selectedTab = 0
+                        clientViewModel.clearServiceTaskActionState()
+                    },
                     label = { Text("طلبات المنتجات") },
                     modifier = Modifier.testTag("orders_tab_products"),
                     colors = FilterChipDefaults.filterChipColors(
@@ -155,7 +188,10 @@ fun ClientOrdersScreen(
                 )
                 FilterChip(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        selectedTab = 1
+                        clientViewModel.clearOrderActionState()
+                    },
                     label = { Text("التركيب والصيانة") },
                     modifier = Modifier.testTag("orders_tab_services"),
                     colors = FilterChipDefaults.filterChipColors(
@@ -167,6 +203,18 @@ fun ClientOrdersScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             if (selectedTab == 0) {
+                when (val act = orderActionState) {
+                    is NetworkResult.Success -> {
+                        InlineResultBanner(act.message, isSuccess = true)
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    is NetworkResult.Error -> {
+                        InlineResultBanner(act.arabicMessage, isSuccess = false)
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    else -> Unit
+                }
+
                 when (val state = ordersState) {
                     NetworkResult.Loading -> LoadingStateView("جاري تحميل طلبات المنتجات...")
                     is NetworkResult.Error -> ErrorStateView(
@@ -186,9 +234,17 @@ fun ClientOrdersScreen(
                                 contentPadding = PaddingValues(bottom = 16.dp)
                             ) {
                                 items(state.data, key = { it.id }) { order ->
-                                    OrderSummaryCard(
+                                    ClientOrderCard(
                                         order = order,
-                                        onClick = { inspectedOrder = order }
+                                        onInspect = { inspectedOrder = order },
+                                        onEdit = {
+                                            clientViewModel.clearOrderActionState()
+                                            editingOrder = order
+                                        },
+                                        onDelete = {
+                                            clientViewModel.clearOrderActionState()
+                                            deletingOrder = order
+                                        }
                                     )
                                 }
                             }
@@ -196,6 +252,18 @@ fun ClientOrdersScreen(
                     }
                 }
             } else {
+                when (val act = serviceTaskActionState) {
+                    is NetworkResult.Success -> {
+                        InlineResultBanner(act.message, isSuccess = true)
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    is NetworkResult.Error -> {
+                        InlineResultBanner(act.arabicMessage, isSuccess = false)
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    else -> Unit
+                }
+
                 when (val state = serviceTasksState) {
                     NetworkResult.Loading -> LoadingStateView("جاري تحميل طلبات التركيب والصيانة...")
                     is NetworkResult.Error -> ErrorStateView(
@@ -220,6 +288,14 @@ fun ClientOrdersScreen(
                                     ClientServiceTaskCard(
                                         task = task,
                                         alreadyRated = alreadyRated,
+                                        onEdit = {
+                                            clientViewModel.clearServiceTaskActionState()
+                                            editingTask = task
+                                        },
+                                        onDelete = {
+                                            clientViewModel.clearServiceTaskActionState()
+                                            deletingTask = task
+                                        },
                                         onRateEngineer = {
                                             clientViewModel.clearRatingSubmitState()
                                             ratingTargetTask = task
@@ -243,6 +319,12 @@ fun ClientOrdersScreen(
                     OrderStatusBadge(order.status)
                     Text("التاريخ: ${order.createdAt.ifBlank { "-" }}")
                     Text("العنوان: ${order.shippingAddress.ifBlank { "-" }}")
+                    if (order.clientPhone.isNotBlank()) {
+                        Text("الهاتف: ${order.clientPhone}")
+                    }
+                    if (order.notes.isNotBlank()) {
+                        Text("ملاحظات: ${order.notes}")
+                    }
                     HorizontalDivider(color = SolarBorderLight)
                     order.items.forEach { item ->
                         Row(
@@ -267,6 +349,70 @@ fun ClientOrdersScreen(
         )
     }
 
+    editingOrder?.let { order ->
+        EditOrderDialog(
+            order = order,
+            actionState = orderActionState,
+            onSave = { address, phone, notes ->
+                clientViewModel.updateClientOrder(order, address, phone, notes)
+            },
+            onDismiss = {
+                clientViewModel.clearOrderActionState()
+                editingOrder = null
+            }
+        )
+    }
+
+    deletingOrder?.let { order ->
+        ConfirmDeleteDialog(
+            title = "حذف طلب الشراء",
+            message = "هل أنت متأكد من حذف الطلب رقم ${order.orderNumber}؟",
+            isLoading = orderActionState is NetworkResult.Loading,
+            errorText = (orderActionState as? NetworkResult.Error)?.arabicMessage,
+            onConfirm = { clientViewModel.deleteClientOrder(order.id) },
+            onDismiss = {
+                clientViewModel.clearOrderActionState()
+                deletingOrder = null
+            }
+        )
+    }
+
+    editingTask?.let { task ->
+        EditServiceTaskDialog(
+            task = task,
+            actionState = serviceTaskActionState,
+            onSave = { loc, sys, issue, desc, date, imgUri ->
+                clientViewModel.updateServiceTask(
+                    task = task,
+                    location = loc,
+                    systemDetails = sys,
+                    issueType = issue,
+                    description = desc,
+                    requestedDate = date,
+                    newImageUri = imgUri
+                )
+            },
+            onDismiss = {
+                clientViewModel.clearServiceTaskActionState()
+                editingTask = null
+            }
+        )
+    }
+
+    deletingTask?.let { task ->
+        ConfirmDeleteDialog(
+            title = "حذف طلب ${task.serviceType.arabicLabel}",
+            message = "هل أنت متأكد من حذف الطلب (${task.requestNumber})؟",
+            isLoading = serviceTaskActionState is NetworkResult.Loading,
+            errorText = (serviceTaskActionState as? NetworkResult.Error)?.arabicMessage,
+            onConfirm = { clientViewModel.deleteServiceTask(task) },
+            onDismiss = {
+                clientViewModel.clearServiceTaskActionState()
+                deletingTask = null
+            }
+        )
+    }
+
     ratingTargetTask?.let { task ->
         RateEngineerDialog(
             task = task,
@@ -283,11 +429,97 @@ fun ClientOrdersScreen(
 }
 
 @Composable
+private fun ClientOrderCard(
+    order: Order,
+    onInspect: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val canEdit = order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED
+    val canDelete = order.status != OrderStatus.DELIVERED
+    SolarCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onInspect
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "طلب رقم ${order.orderNumber}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SolarTextPrimary
+                )
+                OrderStatusBadge(status = order.status)
+            }
+            Text(
+                text = "عدد الأصناف: ${order.items.sumOf { it.quantity }} | الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = SolarTextSecondary
+            )
+            if (order.shippingAddress.isNotBlank()) {
+                Text(
+                    text = "العنوان: ${order.shippingAddress}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SolarTextSecondary
+                )
+            }
+            if (order.createdAt.isNotBlank()) {
+                Text(
+                    text = "التاريخ: ${order.createdAt}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SolarTextSecondary
+                )
+            }
+            if (canEdit || canDelete) {
+                HorizontalDivider(color = SolarBorderLight)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canEdit) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_order_button_${order.id}")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("تعديل")
+                        }
+                    }
+                    if (canDelete) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("delete_order_button_${order.id}")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = SolarRedError, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("حذف", color = SolarRedError)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ClientServiceTaskCard(
     task: ServiceTask,
     alreadyRated: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
     onRateEngineer: () -> Unit
 ) {
+    val canEdit = task.status != TaskStatus.COMPLETED && task.status != TaskStatus.CANCELLED
+    val canDelete = task.status != TaskStatus.COMPLETED
+
     SolarCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -301,11 +533,28 @@ private fun ClientServiceTaskCard(
             if (task.engineerName.isNotBlank()) {
                 Text("المهندس: ${task.engineerName}", style = MaterialTheme.typography.bodySmall, color = SolarGreenDark)
             }
+            if (task.systemDetails.isNotBlank()) {
+                Text("المنظومة: ${task.systemDetails}", style = MaterialTheme.typography.bodySmall, color = SolarTextPrimary)
+            }
+            if (task.issueType.isNotBlank()) {
+                Text("نوع العطل: ${task.issueType}", style = MaterialTheme.typography.bodySmall, color = SolarTextPrimary)
+            }
             if (task.location.isNotBlank()) {
                 Text("الموقع: ${task.location}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
             }
             if (task.description.isNotBlank()) {
                 Text(task.description, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+            }
+            if (task.imageUrl.isNotBlank()) {
+                SolarNetworkImage(
+                    imageUrl = task.imageUrl,
+                    contentDescription = if (task.serviceType == ServiceType.MAINTENANCE) "صورة العطل" else "صورة موقع التركيب",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop
+                )
             }
             if (task.technicalReport.isNotBlank()) {
                 Text(
@@ -313,6 +562,39 @@ private fun ClientServiceTaskCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = SolarTextPrimary
                 )
+            }
+
+            if (canEdit || canDelete) {
+                HorizontalDivider(color = SolarBorderLight)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canEdit) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("edit_service_task_button_${task.id}")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("تعديل")
+                        }
+                    }
+                    if (canDelete) {
+                        OutlinedButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("delete_service_task_button_${task.id}")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = SolarRedError, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("حذف", color = SolarRedError)
+                        }
+                    }
+                }
             }
 
             if (task.status == TaskStatus.COMPLETED && (task.engineerId ?: 0L) > 0L) {
@@ -336,6 +618,189 @@ private fun ClientServiceTaskCard(
             }
         }
     }
+}
+
+@Composable
+private fun EditOrderDialog(
+    order: Order,
+    actionState: NetworkResult<Unit>?,
+    onSave: (String, String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var address by rememberSaveable(order.id) { mutableStateOf(order.shippingAddress) }
+    var phone by rememberSaveable(order.id) { mutableStateOf(order.clientPhone) }
+    var notes by rememberSaveable(order.id) { mutableStateOf(order.notes) }
+    val isLoading = actionState is NetworkResult.Loading
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل الطلب ${order.orderNumber}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (actionState is NetworkResult.Error) {
+                    InlineResultBanner(actionState.arabicMessage, isSuccess = false)
+                }
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    label = { Text("عنوان التوصيل") },
+                    modifier = Modifier.fillMaxWidth().testTag("edit_order_address_input")
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("رقم الهاتف") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_order_phone_input")
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("ملاحظات التوصيل") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_order_notes_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(address, phone, notes) },
+                enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                modifier = Modifier.testTag("edit_order_save_button")
+            ) {
+                Text(if (isLoading) "جاري الحفظ..." else "حفظ التعديل")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditServiceTaskDialog(
+    task: ServiceTask,
+    actionState: NetworkResult<Unit>?,
+    onSave: (String, String, String, String, String, Uri?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var location by rememberSaveable(task.id) { mutableStateOf(task.location) }
+    var systemDetails by rememberSaveable(task.id) { mutableStateOf(task.systemDetails) }
+    var issueType by rememberSaveable(task.id) { mutableStateOf(task.issueType) }
+    var description by rememberSaveable(task.id) { mutableStateOf(task.description) }
+    var requestedDate by rememberSaveable(task.id) { mutableStateOf(task.requestedDate) }
+    var newImageUri by remember { mutableStateOf<Uri?>(null) }
+    val isLoading = actionState is NetworkResult.Loading
+    val isMaintenance = task.serviceType == ServiceType.MAINTENANCE
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل طلب ${task.serviceType.arabicLabel}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (actionState is NetworkResult.Error) {
+                    InlineResultBanner(actionState.arabicMessage, isSuccess = false)
+                }
+                OutlinedTextField(
+                    value = systemDetails,
+                    onValueChange = { systemDetails = it },
+                    label = { Text("تفاصيل المنظومة") },
+                    modifier = Modifier.fillMaxWidth().testTag("edit_task_system_input")
+                )
+                if (isMaintenance) {
+                    OutlinedTextField(
+                        value = issueType,
+                        onValueChange = { issueType = it },
+                        label = { Text("نوع المشكلة") },
+                        modifier = Modifier.fillMaxWidth().testTag("edit_task_issue_input")
+                    )
+                }
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text(if (isMaintenance) "تفاصيل العطل" else "وصف الطلب") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_task_desc_input")
+                )
+                OutlinedTextField(
+                    value = location,
+                    onValueChange = { location = it },
+                    label = { Text("الموقع") },
+                    modifier = Modifier.fillMaxWidth().testTag("edit_task_location_input")
+                )
+                OutlinedTextField(
+                    value = requestedDate,
+                    onValueChange = { requestedDate = it },
+                    label = { Text("التاريخ المفضل") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_task_date_input")
+                )
+                SingleImagePickerField(
+                    label = if (isMaintenance) "تغيير / إضافة صورة للعطل" else "تغيير / إضافة صورة لموقع التركيب",
+                    selectedUri = newImageUri,
+                    onImageSelected = { newImageUri = it },
+                    testTag = "edit_task_image_picker"
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(location, systemDetails, issueType, description, requestedDate, newImageUri) },
+                enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                modifier = Modifier.testTag("edit_task_save_button")
+            ) {
+                Text(if (isLoading) "جاري الحفظ..." else "حفظ التعديل")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@Composable
+private fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    isLoading: Boolean,
+    errorText: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(message)
+                if (!errorText.isNullOrBlank()) {
+                    InlineResultBanner(errorText, isSuccess = false)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
+                modifier = Modifier.testTag("confirm_delete_button")
+            ) {
+                Text(if (isLoading) "جاري الحذف..." else "تأكيد الحذف")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }
 
 @Composable
@@ -529,6 +994,7 @@ fun ProfileScreen(
     var phone by rememberSaveable(session.phone) { mutableStateOf(session.phone) }
     var city by rememberSaveable(session.city) { mutableStateOf(session.city) }
     var address by rememberSaveable(session.address) { mutableStateOf(session.address) }
+    var avatarUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(session.userId, session.isAuthenticated) {
         if (session.isAuthenticated) {
@@ -539,6 +1005,7 @@ fun ProfileScreen(
     LaunchedEffect(actionState) {
         if (actionState is NetworkResult.Success) {
             isEditing = false
+            avatarUri = null
         }
     }
 
@@ -625,11 +1092,19 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.headlineSmall,
                             color = SolarTextPrimary
                         )
-                        StatusPill(
-                            label = session.role.arabicLabel,
-                            background = SolarGreenLight,
-                            foreground = SolarGreenDark
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(
+                                label = session.role.arabicLabel,
+                                background = SolarGreenLight,
+                                foreground = SolarGreenDark
+                            )
+                            if (session.role == UserRole.ENGINEER) {
+                                EngineerAvailabilityBadge(session.availability)
+                            }
+                        }
                         Text(session.email, style = MaterialTheme.typography.bodyMedium, color = SolarTextSecondary)
                     }
                 }
@@ -649,6 +1124,7 @@ fun ProfileScreen(
                                         phone = session.phone
                                         city = session.city
                                         address = session.address
+                                        avatarUri = null
                                     }
                                     isEditing = !isEditing
                                     appSessionViewModel.clearProfileActionState()
@@ -668,6 +1144,12 @@ fun ProfileScreen(
                         }
 
                         if (isEditing) {
+                            SingleImagePickerField(
+                                label = "تغيير الصورة الشخصية (اختياري)",
+                                selectedUri = avatarUri,
+                                onImageSelected = { avatarUri = it },
+                                testTag = "profile_avatar_picker"
+                            )
                             OutlinedTextField(
                                 value = fullName,
                                 onValueChange = { fullName = it },
@@ -694,7 +1176,7 @@ fun ProfileScreen(
                             )
                             val saving = actionState is NetworkResult.Loading
                             Button(
-                                onClick = { appSessionViewModel.updateProfile(fullName, phone, city, address) },
+                                onClick = { appSessionViewModel.updateProfile(fullName, phone, city, address, avatarUri) },
                                 enabled = !saving,
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("profile_save_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)

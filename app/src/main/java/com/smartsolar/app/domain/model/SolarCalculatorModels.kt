@@ -27,6 +27,11 @@ data class SolarAssumptions(
     val inverterPerKwCostYer: Double = 95000.0 // سعر تقديري استرشادي لكل كيلوواط انفرتر (ر.ي)
 )
 
+enum class CalculatorInputMode(val arabicLabel: String) {
+    APPLIANCES_BATCH("إدخال الأجهزة دفعة واحدة"),
+    DIRECT_TOTAL_CONSUMPTION("إدخال الاستهلاك الكامل مباشرة")
+}
+
 data class SolarDesignResult(
     val totalLoadWatts: Double,
     val dailyConsumptionKwh: Double,
@@ -39,6 +44,7 @@ data class SolarDesignResult(
     val singleBatterySpecLabel: String,
     val recommendedInverterWatts: Int,
     val estimatedTotalCostYer: Double = 0.0,
+    val peakLoadEstimated: Boolean = false,
     val assumptions: SolarAssumptions
 )
 

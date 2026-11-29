@@ -331,4 +331,33 @@ class PhpApiParsingTest {
         assertEquals(1, notifResp?.data?.items?.size)
         assertEquals(false, notifResp?.data?.items?.firstOrNull()?.isRead)
     }
+
+    @Test
+    fun `normalizes scalar data boolean, solar_designs wrapper, requests wrapper, and engineer-image aliases`() {
+        val availScalarRaw = """{"ok":true,"message":"تم تحديث الحالة","data":true}"""
+        val availNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/engineers.php", availScalarRaw)
+        val availResp = moshi.adapter<ApiBaseResponse<EngineerDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, EngineerDto::class.java)
+        ).fromJson(availNormalized)
+        assertTrue(availResp?.isOperationSuccess() == true)
+
+        val designsWrappedRaw = """{"ok":true,"solar_designs":[{"id":"9","title":"تصميم مباشر","daily_consumption_kwh":"6.5","recommended_kw":"1.8","panel_count":"4","panel_watts":"550","battery_capacity_wh":"4800","battery_count":"1","inverter_watts":"2000"}]}"""
+        val designsNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/solar_designs.php", designsWrappedRaw)
+        val designsResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.SolarDesignsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.SolarDesignsPayloadDto::class.java)
+        ).fromJson(designsNormalized)
+        assertEquals(1, designsResp?.data?.solarDesigns?.size)
+        assertEquals("تصميم مباشر", designsResp?.data?.solarDesigns?.firstOrNull()?.title)
+
+        val requestsWrappedRaw = """{"ok":true,"requests":[{"id":"31","assigned_engineer_id":"10","engineer_user_id":"101","address":"تعز","system_capacity":"5 kW","image_url":"uploads/site_31.jpg","status":"pending"}]}"""
+        val reqNormalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/installations.php", requestsWrappedRaw)
+        val reqResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTasksPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTasksPayloadDto::class.java)
+        ).fromJson(reqNormalized)
+        val task = reqResp?.data?.requests?.firstOrNull()
+        assertNotNull(task)
+        assertEquals(10L, task?.assignedEngineerId)
+        assertEquals(101L, task?.engineerUserId)
+        assertEquals("uploads/site_31.jpg", task?.imageUrl)
+    }
 }

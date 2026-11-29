@@ -41,6 +41,20 @@ interface SolarApiService {
 
     @Multipart
     @POST(PhpEndpointContract.FILE_AUTH)
+    suspend fun registerCustomerMultipart(
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REGISTER_CUSTOMER,
+        @Part("action") action: RequestBody,
+        @Part("name") name: RequestBody,
+        @Part("email") email: RequestBody,
+        @Part("phone") phone: RequestBody,
+        @Part("city") city: RequestBody,
+        @Part("address") address: RequestBody,
+        @Part("password") password: RequestBody,
+        @Part avatar: MultipartBody.Part?
+    ): ApiBaseResponse<AuthPayloadDto>
+
+    @Multipart
+    @POST(PhpEndpointContract.FILE_AUTH)
     suspend fun registerEngineerMultipart(
         @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REGISTER_ENGINEER,
         @Part("action") action: RequestBody,
@@ -91,6 +105,18 @@ interface SolarApiService {
         @Query("action") actionQuery: String = PhpEndpointContract.ACTION_UPDATE_PROFILE
     ): ApiBaseResponse<AuthPayloadDto>
 
+    @Multipart
+    @POST(PhpEndpointContract.FILE_AUTH)
+    suspend fun updateProfileMultipart(
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_UPDATE_PROFILE,
+        @Part("action") action: RequestBody,
+        @Part("name") name: RequestBody,
+        @Part("phone") phone: RequestBody,
+        @Part("city") city: RequestBody,
+        @Part("address") address: RequestBody,
+        @Part avatar: MultipartBody.Part?
+    ): ApiBaseResponse<AuthPayloadDto>
+
     @POST(PhpEndpointContract.FILE_AUTH)
     suspend fun logout(
         @Body request: GenericActionRequestDto = GenericActionRequestDto(PhpEndpointContract.ACTION_LOGOUT),
@@ -137,6 +163,18 @@ interface SolarApiService {
         @Query("action") actionQuery: String = "create"
     ): ApiBaseResponse<OrderDto>
 
+    @POST(PhpEndpointContract.FILE_ORDERS)
+    suspend fun updateOrder(
+        @Body request: UpdateOrderRequestDto,
+        @Query("action") actionQuery: String = "update"
+    ): ApiBaseResponse<OrderDto>
+
+    @POST(PhpEndpointContract.FILE_ORDERS)
+    suspend fun deleteOrder(
+        @Body request: GenericActionRequestDto,
+        @Query("action") actionQuery: String = "delete"
+    ): ApiBaseResponse<Unit>
+
     // 5. solar_designs.php
     @GET(PhpEndpointContract.FILE_SOLAR_DESIGNS)
     suspend fun getSolarDesigns(): ApiBaseResponse<SolarDesignsPayloadDto>
@@ -146,6 +184,12 @@ interface SolarApiService {
         @Body request: SaveSolarDesignRequestDto,
         @Query("action") actionQuery: String = "save"
     ): ApiBaseResponse<SolarDesignDto>
+
+    @POST(PhpEndpointContract.FILE_SOLAR_DESIGNS)
+    suspend fun deleteSolarDesign(
+        @Body request: GenericActionRequestDto,
+        @Query("action") actionQuery: String = "delete"
+    ): ApiBaseResponse<Unit>
 
     // 6. engineers.php
     @GET(PhpEndpointContract.FILE_ENGINEERS)
@@ -171,6 +215,44 @@ interface SolarApiService {
         @Query("action") actionQuery: String = "create"
     ): ApiBaseResponse<ServiceTaskDto>
 
+    @Multipart
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun createInstallationMultipart(
+        @Query("action") actionQuery: String = "create",
+        @Part("action") action: RequestBody,
+        @Part("address") address: RequestBody,
+        @Part("system_capacity") systemCapacity: RequestBody,
+        @Part("description") description: RequestBody,
+        @Part("requested_date") requestedDate: RequestBody,
+        @Part("engineer_id") engineerId: RequestBody?,
+        @Part image: MultipartBody.Part?
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun updateInstallation(
+        @Body request: UpdateInstallationRequestDto,
+        @Query("action") actionQuery: String = "update"
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @Multipart
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun updateInstallationMultipart(
+        @Query("action") actionQuery: String = "update",
+        @Part("action") action: RequestBody,
+        @Part("id") id: RequestBody,
+        @Part("address") address: RequestBody,
+        @Part("system_capacity") systemCapacity: RequestBody,
+        @Part("description") description: RequestBody,
+        @Part("requested_date") requestedDate: RequestBody,
+        @Part image: MultipartBody.Part?
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun deleteInstallation(
+        @Body request: GenericActionRequestDto,
+        @Query("action") actionQuery: String = "delete"
+    ): ApiBaseResponse<Unit>
+
     @POST(PhpEndpointContract.FILE_INSTALLATIONS)
     suspend fun updateInstallationTask(
         @Body request: UpdateTaskStatusRequestDto,
@@ -188,6 +270,46 @@ interface SolarApiService {
         @Body request: CreateMaintenanceRequestDto,
         @Query("action") actionQuery: String = "create"
     ): ApiBaseResponse<ServiceTaskDto>
+
+    @Multipart
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun createMaintenanceMultipart(
+        @Query("action") actionQuery: String = "create",
+        @Part("action") action: RequestBody,
+        @Part("system_capacity") systemCapacity: RequestBody,
+        @Part("issue_title") issueTitle: RequestBody,
+        @Part("issue_description") issueDescription: RequestBody,
+        @Part("address") address: RequestBody,
+        @Part("requested_date") requestedDate: RequestBody,
+        @Part("engineer_id") engineerId: RequestBody?,
+        @Part image: MultipartBody.Part?
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun updateMaintenance(
+        @Body request: UpdateMaintenanceRequestDto,
+        @Query("action") actionQuery: String = "update"
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @Multipart
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun updateMaintenanceMultipart(
+        @Query("action") actionQuery: String = "update",
+        @Part("action") action: RequestBody,
+        @Part("id") id: RequestBody,
+        @Part("system_capacity") systemCapacity: RequestBody,
+        @Part("issue_title") issueTitle: RequestBody,
+        @Part("issue_description") issueDescription: RequestBody,
+        @Part("address") address: RequestBody,
+        @Part("requested_date") requestedDate: RequestBody,
+        @Part image: MultipartBody.Part?
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun deleteMaintenance(
+        @Body request: GenericActionRequestDto,
+        @Query("action") actionQuery: String = "delete"
+    ): ApiBaseResponse<Unit>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
     suspend fun updateMaintenanceTask(

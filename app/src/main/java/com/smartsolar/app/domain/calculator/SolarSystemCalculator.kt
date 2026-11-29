@@ -33,10 +33,45 @@ object SolarSystemCalculator {
         assumptions: SolarAssumptions
     ): SolarDesignResult {
         val validAppliances = appliances.filter { it.powerWatts > 0 && it.quantity > 0 && it.dailyHours > 0 }
-
         val totalLoadWatts = validAppliances.sumOf { it.totalWatts }
         val dailyWh = validAppliances.sumOf { it.dailyWattHours }
         val dailyKwh = dailyWh / 1000.0
+        return calculateCore(
+            totalLoadWatts = totalLoadWatts,
+            dailyKwh = dailyKwh,
+            peakLoadEstimated = false,
+            assumptions = assumptions
+        )
+    }
+
+    fun calculateFromTotalConsumption(
+        dailyConsumptionKwh: Double,
+        peakLoadWatts: Double?,
+        assumptions: SolarAssumptions
+    ): SolarDesignResult {
+        val safeDailyKwh = max(0.0, dailyConsumptionKwh)
+        val dailyWh = safeDailyKwh * 1000.0
+        val hasExplicitPeak = peakLoadWatts != null && peakLoadWatts > 0.0
+        val effectivePeakWatts = when {
+            safeDailyKwh <= 0.0 -> 0.0
+            hasExplicitPeak -> peakLoadWatts!!
+            else -> max(500.0, ceil((dailyWh / 6.0) / 100.0) * 100.0)
+        }
+        return calculateCore(
+            totalLoadWatts = effectivePeakWatts,
+            dailyKwh = safeDailyKwh,
+            peakLoadEstimated = safeDailyKwh > 0.0 && !hasExplicitPeak,
+            assumptions = assumptions
+        )
+    }
+
+    private fun calculateCore(
+        totalLoadWatts: Double,
+        dailyKwh: Double,
+        peakLoadEstimated: Boolean,
+        assumptions: SolarAssumptions
+    ): SolarDesignResult {
+        val dailyWh = dailyKwh * 1000.0
 
         val safeSunHours = max(1.0, assumptions.peakSunHours)
         val safeEfficiency = assumptions.systemEfficiency.coerceIn(0.40, 0.98)
@@ -104,6 +139,7 @@ object SolarSystemCalculator {
             singleBatterySpecLabel = "${assumptions.singleBatteryVoltage}V / ${assumptions.singleBatteryAh}Ah",
             recommendedInverterWatts = recommendedInverterWatts,
             estimatedTotalCostYer = estimatedCostYer,
+            peakLoadEstimated = peakLoadEstimated,
             assumptions = assumptions
         )
     }

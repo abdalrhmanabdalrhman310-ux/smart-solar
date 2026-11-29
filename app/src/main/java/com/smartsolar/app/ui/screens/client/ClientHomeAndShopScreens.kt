@@ -825,8 +825,15 @@ fun ProductDetailsScreen(
                             color = SolarTextPrimary
                         )
                         if (product.storeName.isNotBlank() || product.vendorName.isNotBlank()) {
+                            val sellerLabel = when {
+                                product.storeName.isNotBlank() && product.vendorName.isNotBlank() &&
+                                    product.storeName != product.vendorName ->
+                                    "المتجر: ${product.storeName} • البائع: ${product.vendorName}"
+                                product.storeName.isNotBlank() -> "المتجر: ${product.storeName}"
+                                else -> "البائع: ${product.vendorName}"
+                            }
                             Text(
-                                text = "البائع: ${product.storeName.ifBlank { product.vendorName }}",
+                                text = sellerLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SolarTextSecondary
                             )

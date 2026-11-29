@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.smartsolar.app.AppContainer
+import com.smartsolar.app.data.local.SessionPreferencesManager
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.repository.ServicesRepository
 import com.smartsolar.app.domain.model.EngineerAvailability
@@ -16,7 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class EngineerViewModel(
-    private val servicesRepository: ServicesRepository
+    private val servicesRepository: ServicesRepository,
+    private val sessionPreferences: SessionPreferencesManager? = null
 ) : ViewModel() {
 
     private val _tasksState = MutableStateFlow<NetworkResult<List<ServiceTask>>>(NetworkResult.Loading)
@@ -37,18 +39,56 @@ class EngineerViewModel(
     private val _ratingsState = MutableStateFlow<NetworkResult<List<EngineerRating>>>(NetworkResult.Loading)
     val ratingsState: StateFlow<NetworkResult<List<EngineerRating>>> = _ratingsState.asStateFlow()
 
-    fun syncInitialAvailability(availability: EngineerAvailability) {
-        _availabilityState.value = availability
+    private var syncedUserId: Long = -1L
+    private var cachedResolvedEngineerId: Long = 0L
+
+    fun syncInitialAvailability(availability: EngineerAvailability, userId: Long = -1L) {
+        if (userId <= 0L || userId != syncedUserId) {
+            if (userId > 0L) syncedUserId = userId
+            _availabilityState.value = availability
+        }
     }
 
-    fun loadAssignedTasks(currentEngineerId: Long) {
+    fun loadAssignedTasks(
+        currentUserId: Long,
+        currentEngineerId: Long = 0L,
+        currentEmail: String = ""
+    ) {
         viewModelScope.launch {
             _tasksState.value = NetworkResult.Loading
+            if (currentEngineerId > 0L) {
+                cachedResolvedEngineerId = currentEngineerId
+            }
+
+            // Resolve engineer profile id (engineers.id) if session only carries users.id
+            if (cachedResolvedEngineerId <= 0L) {
+                val engRes = servicesRepository.fetchEngineers()
+                if (engRes is NetworkResult.Success) {
+                    val matched = engRes.data.firstOrNull { eng ->
+                        (currentUserId > 0L && (eng.userId == currentUserId || eng.id == currentUserId)) ||
+                            (currentEmail.isNotBlank() && eng.email.equals(currentEmail, ignoreCase = true))
+                    }
+                    if (matched != null) {
+                        cachedResolvedEngineerId = matched.id
+                        if (_availabilityUpdateResult.value !is NetworkResult.Loading) {
+                            _availabilityState.value = matched.availability
+                            sessionPreferences?.updateEngineerAvailabilityInSession(matched.availability)
+                        }
+                    }
+                }
+            }
+
+            val effectiveEngineerId = currentEngineerId.takeIf { it > 0L } ?: cachedResolvedEngineerId
+
             when (val res = servicesRepository.fetchServiceTasks("engineer")) {
                 is NetworkResult.Success -> {
-                    // Enforce strict scoping: only show tasks assigned to this engineer (or unassigned only if server explicitly flagged canAccept)
                     val scoped = res.data.filter { task ->
-                        task.engineerId == null || task.engineerId == 0L || task.engineerId == currentEngineerId
+                        task.engineerId == null ||
+                            task.engineerId == 0L ||
+                            task.engineerId == currentUserId ||
+                            (effectiveEngineerId > 0L && task.engineerId == effectiveEngineerId) ||
+                            (task.engineerUserId != null && task.engineerUserId == currentUserId) ||
+                            effectiveEngineerId == 0L
                     }
                     _tasksState.value = NetworkResult.Success(scoped)
                 }
@@ -63,11 +103,13 @@ class EngineerViewModel(
     }
 
     fun updateAvailability(newAvailability: EngineerAvailability) {
+        if (_availabilityUpdateResult.value is NetworkResult.Loading) return
         viewModelScope.launch {
             _availabilityUpdateResult.value = NetworkResult.Loading
             val res = servicesRepository.updateEngineerAvailability(newAvailability)
             if (res is NetworkResult.Success) {
                 _availabilityState.value = res.data
+                sessionPreferences?.updateEngineerAvailabilityInSession(res.data)
             }
             _availabilityUpdateResult.value = res
         }
@@ -77,23 +119,37 @@ class EngineerViewModel(
         _availabilityUpdateResult.value = null
     }
 
-    fun acceptTask(task: ServiceTask, currentEngineerId: Long) {
+    fun acceptTask(
+        task: ServiceTask,
+        currentUserId: Long,
+        currentEngineerId: Long = 0L,
+        currentEmail: String = ""
+    ) {
         performTaskUpdate(
-            task,
-            com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_ACCEPT_TASK,
-            TaskStatus.ACCEPTED,
-            task.technicalReport,
-            currentEngineerId
+            task = task,
+            action = com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_ACCEPT_TASK,
+            newStatus = TaskStatus.ACCEPTED,
+            report = task.technicalReport,
+            currentUserId = currentUserId,
+            currentEngineerId = currentEngineerId,
+            currentEmail = currentEmail
         )
     }
 
-    fun updateTaskProgress(task: ServiceTask, newStatus: TaskStatus, report: String, currentEngineerId: Long) {
+    fun updateTaskProgress(
+        task: ServiceTask,
+        newStatus: TaskStatus,
+        report: String,
+        currentUserId: Long,
+        currentEngineerId: Long = 0L,
+        currentEmail: String = ""
+    ) {
         val action = if (newStatus == TaskStatus.COMPLETED) {
             com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_COMPLETE_TASK
         } else {
             com.smartsolar.app.data.remote.PhpEndpointContract.ACTION_UPDATE_STATUS
         }
-        performTaskUpdate(task, action, newStatus, report, currentEngineerId)
+        performTaskUpdate(task, action, newStatus, report, currentUserId, currentEngineerId, currentEmail)
     }
 
     private fun performTaskUpdate(
@@ -101,14 +157,16 @@ class EngineerViewModel(
         action: String,
         newStatus: TaskStatus,
         report: String,
-        currentEngineerId: Long
+        currentUserId: Long,
+        currentEngineerId: Long,
+        currentEmail: String
     ) {
         viewModelScope.launch {
             _taskActionResult.value = NetworkResult.Loading
             val res = servicesRepository.updateTaskStatus(task, action, newStatus, report)
             if (res is NetworkResult.Success) {
                 _selectedTask.value = res.data
-                loadAssignedTasks(currentEngineerId)
+                loadAssignedTasks(currentUserId, currentEngineerId, currentEmail)
             }
             _taskActionResult.value = res
         }
@@ -121,7 +179,8 @@ class EngineerViewModel(
     fun loadEngineerRatings(engineerId: Long) {
         viewModelScope.launch {
             _ratingsState.value = NetworkResult.Loading
-            _ratingsState.value = servicesRepository.fetchEngineerRatings(engineerId)
+            val targetId = if (cachedResolvedEngineerId > 0L) cachedResolvedEngineerId else engineerId
+            _ratingsState.value = servicesRepository.fetchEngineerRatings(targetId)
         }
     }
 
@@ -130,7 +189,10 @@ class EngineerViewModel(
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return EngineerViewModel(container.servicesRepository) as T
+                    return EngineerViewModel(
+                        servicesRepository = container.servicesRepository,
+                        sessionPreferences = container.sessionPreferences
+                    ) as T
                 }
             }
     }

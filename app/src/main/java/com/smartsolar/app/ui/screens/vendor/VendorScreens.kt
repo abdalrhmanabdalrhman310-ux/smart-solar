@@ -584,8 +584,14 @@ fun VendorOrdersScreen(
                     if (order.clientName.isNotBlank()) {
                         Text("العميل: ${order.clientName}")
                     }
+                    if (order.clientPhone.isNotBlank()) {
+                        Text("الهاتف: ${order.clientPhone}")
+                    }
                     if (order.shippingAddress.isNotBlank()) {
                         Text("العنوان: ${order.shippingAddress}")
+                    }
+                    if (order.notes.isNotBlank()) {
+                        Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     order.items.forEach { item ->
@@ -626,6 +632,17 @@ private fun VendorOrderCard(order: Order, onClick: () -> Unit) {
             ) {
                 Text("طلب ${order.orderNumber}", style = MaterialTheme.typography.titleSmall)
                 OrderStatusBadge(order.status)
+            }
+            if (order.clientName.isNotBlank() || order.clientPhone.isNotBlank()) {
+                val customerInfo = listOfNotNull(
+                    order.clientName.takeIf { it.isNotBlank() }?.let { "العميل: $it" },
+                    order.clientPhone.takeIf { it.isNotBlank() }?.let { "الهاتف: $it" }
+                ).joinToString(" • ")
+                Text(
+                    text = customerInfo,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SolarGreenDark
+                )
             }
             order.items.take(2).forEach { item ->
                 Text(

@@ -1,6 +1,7 @@
 package com.smartsolar.app
 
 import android.app.Application
+import android.net.Uri
 import android.security.NetworkSecurityPolicy
 import androidx.test.core.app.ApplicationProvider
 import com.smartsolar.app.data.local.SessionPreferencesManager
@@ -15,19 +16,23 @@ import com.smartsolar.app.domain.model.SolarAssumptions
 import com.smartsolar.app.domain.model.SolarDesignResult
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserRole
+import com.smartsolar.app.ui.viewmodel.EngineerViewModel
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
@@ -62,13 +67,19 @@ class PhpIntegrationFlowTest {
         var storeName: String = "",
         var businessType: String = "",
         var storeDescription: String = "",
-        var commercialRegister: String = ""
+        var commercialRegister: String = "",
+        var avatar: String = ""
     )
 
     private val usersByEmail = ConcurrentHashMap<String, FakeUser>()
     private val sessionsByCookie = ConcurrentHashMap<String, FakeUser>()
     private val products = mutableListOf<JSONObject>()
+    private val storedOrders = mutableListOf<JSONObject>()
+    private val storedInstallations = mutableListOf<JSONObject>()
+    private val storedMaintenance = mutableListOf<JSONObject>()
+    private val storedDesigns = mutableListOf<JSONObject>()
     private val recordedRequests = mutableListOf<String>()
+    private var engineerAvailabilityOnServer = "available"
     private var nextUserId = 100L
     private var nextProductId = 500L
     private val authRequestCount = AtomicInteger(0)
@@ -400,6 +411,138 @@ class PhpIntegrationFlowTest {
         assertEquals(NetworkErrorType.ENDPOINT_UNSUPPORTED, (getRatings as NetworkResult.Error).type)
     }
 
+    @Test
+    fun `customer registers and updates profile with avatar image via multipart`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+        val avatarFile = File(app.cacheDir, "test_avatar.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()))
+        }
+        val avatarUri = Uri.fromFile(avatarFile)
+
+        val regRes = container.authRepository.registerCustomer(
+            fullName = "أمل عبد الله",
+            email = "amal@solar.test",
+            phone = "777555444",
+            city = "إب",
+            password = "pass1234",
+            address = "العدين",
+            avatarUri = avatarUri
+        )
+        assertTrue("Expected multipart registration success, got $regRes", regRes is NetworkResult.Success)
+        val session = (regRes as NetworkResult.Success).data
+        assertTrue(session.avatarUrl.contains("avatar_"))
+
+        val updatedRes = container.authRepository.updateProfile(
+            fullName = "أمل علي",
+            phone = "777555444",
+            city = "إب",
+            address = "وسط المدينة",
+            avatarUri = avatarUri
+        )
+        assertTrue(updatedRes is NetworkResult.Success)
+        assertTrue((updatedRes as NetworkResult.Success).data.avatarUrl.contains("avatar_updated"))
+        avatarFile.delete()
+        Unit
+    }
+
+    @Test
+    fun `supports client photo upload, order & request edit-delete, design delete, and engineer scoping-status sync`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+        val photoFile = File(app.cacheDir, "test_service.png").apply {
+            writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
+        }
+        val photoUri = Uri.fromFile(photoFile)
+
+        // 1. Installation & Maintenance with image + edit + delete
+        val instCreate = container.servicesRepository.createInstallationRequest(
+            location = "تعز - الحوبان",
+            systemDetails = "5 kW",
+            description = "سطح المنزل",
+            requestedDate = "2026-12-10",
+            engineerId = 10L,
+            siteImageUri = photoUri
+        )
+        assertTrue("Expected install multipart success, got $instCreate", instCreate is NetworkResult.Success)
+        val instTask = (instCreate as NetworkResult.Success).data
+        assertTrue(instTask.imageUrl.contains("install_img"))
+        assertEquals(10L, instTask.engineerId)
+
+        val instEdit = container.servicesRepository.updateInstallationRequest(
+            id = instTask.id,
+            location = "تعز - المسبح",
+            systemDetails = "6 kW",
+            description = "تم تعديل السعة",
+            requestedDate = "2026-12-12"
+        )
+        assertTrue(instEdit is NetworkResult.Success)
+        assertEquals("تعز - المسبح", (instEdit as NetworkResult.Success).data.location)
+
+        val maintCreate = container.servicesRepository.createMaintenanceRequest(
+            systemDetails = "3 kW",
+            issueType = "عطل لوح",
+            faultDetails = "كسر في الزجاج الأمامي",
+            location = "صنعاء",
+            requestedDate = "2026-12-11",
+            engineerId = 10L,
+            faultImageUri = photoUri
+        )
+        assertTrue(maintCreate is NetworkResult.Success)
+        val maintTask = (maintCreate as NetworkResult.Success).data
+        assertTrue(maintTask.imageUrl.contains("maint_img"))
+
+        // 2. EngineerViewModel discovers tasks where engineer_id=10 even when user_id=101, and updates availability
+        val engVm = EngineerViewModel(container.servicesRepository, container.sessionPreferences)
+        engVm.loadAssignedTasks(currentUserId = 101L, currentEngineerId = 0L, currentEmail = "adel@solar.test")
+        var attempts = 0
+        while (engVm.tasksState.value is NetworkResult.Loading && attempts < 50) {
+            kotlinx.coroutines.delay(20)
+            attempts++
+        }
+        val engTasksRes = engVm.tasksState.value
+        assertTrue("Expected engineer tasks loaded, got $engTasksRes", engTasksRes is NetworkResult.Success)
+        val engTasks = (engTasksRes as NetworkResult.Success).data
+        assertEquals(2, engTasks.size)
+
+        engVm.updateAvailability(EngineerAvailability.BUSY)
+        attempts = 0
+        while (engVm.availabilityUpdateResult.value is NetworkResult.Loading && attempts < 50) {
+            kotlinx.coroutines.delay(20)
+            attempts++
+        }
+        assertEquals(EngineerAvailability.BUSY, engVm.availabilityState.value)
+
+        // 3. Delete installation & maintenance requests
+        val delMaint = container.servicesRepository.deleteMaintenanceRequest(maintTask.id)
+        assertTrue(delMaint is NetworkResult.Success)
+        val delInst = container.servicesRepository.deleteInstallationRequest(instTask.id)
+        assertTrue(delInst is NetworkResult.Success)
+
+        // 4. Order edit & delete
+        storedOrders.add(
+            JSONObject()
+                .put("id", 901)
+                .put("order_number", "ORD-901")
+                .put("shipping_address", "صنعاء - التحرير")
+                .put("phone", "777111222")
+                .put("total_amount", 150000.0)
+                .put("status", "pending")
+        )
+        val ordUpdate = container.catalogRepository.updateOrder(901L, "صنعاء - السبعين", "777999888", "مساءً", emptyList())
+        assertTrue(ordUpdate is NetworkResult.Success)
+        val ordDel = container.catalogRepository.deleteOrder(901L)
+        assertTrue(ordDel is NetworkResult.Success)
+        assertTrue(storedOrders.isEmpty())
+
+        // 5. Solar design delete
+        storedDesigns.add(JSONObject().put("id", 15).put("title", "تصميم قديم"))
+        val delDesign = container.servicesRepository.deleteSolarDesign(15L)
+        assertTrue(delDesign is NetworkResult.Success)
+        assertTrue(storedDesigns.isEmpty())
+
+        photoFile.delete()
+        Unit
+    }
+
     private fun handleApiRequest(exchange: HttpExchange) {
         val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
         val path = exchange.requestURI.path
@@ -415,9 +558,10 @@ class PhpIntegrationFlowTest {
                 handleAuth(query, contentType, rawBody, cookieId)
             }
             path.endsWith("products.php") -> handleProducts(query, contentType, rawBody, cookieId)
+            path.endsWith("orders.php") -> handleOrders(method, rawBody)
             path.endsWith("engineers.php") -> handleEngineers(method, query, rawBody)
-            path.endsWith("installations.php") -> handleInstallations(method, rawBody)
-            path.endsWith("maintenance.php") -> handleMaintenance(method, rawBody)
+            path.endsWith("installations.php") -> handleInstallations(method, contentType, rawBody)
+            path.endsWith("maintenance.php") -> handleMaintenance(method, contentType, rawBody)
             path.endsWith("solar_designs.php") -> handleSolarDesigns(method, rawBody)
             path.endsWith("ratings.php") -> handleRatings(method, rawBody)
             else -> Triple(404, JSONObject().put("ok", false).put("message", "Not found"), null)
@@ -453,11 +597,46 @@ class PhpIntegrationFlowTest {
             contentType.contains("multipart/form-data", ignoreCase = true) -> {
                 val fields = parseMultipartTextFields(contentType, rawBody)
                 val action = fields["action"] ?: queryAction
+                if (action == "update_profile") {
+                    val user = cookieId?.let { sessionsByCookie[it] }
+                        ?: return Triple(401, JSONObject().put("ok", false).put("session_expired", true), null)
+                    user.name = fields["name"] ?: user.name
+                    user.phone = fields["phone"] ?: user.phone
+                    user.city = fields["city"] ?: user.city
+                    user.address = fields["address"] ?: user.address
+                    user.avatar = "uploads/avatar_updated_${user.id}.jpg"
+                    return Triple(
+                        200,
+                        JSONObject().put("ok", true).put("message", "تم التحديث").put("data", JSONObject().put("user", user.toJson())),
+                        null
+                    )
+                }
                 val email = fields["email"].orEmpty()
                 if (usersByEmail.containsKey(email)) {
                     return Triple(400, JSONObject().put("ok", false).put("message", "البريد الإلكتروني مسجل مسبقاً"), null)
                 }
                 when (action) {
+                    "register_customer" -> {
+                        val userId = ++nextUserId
+                        val user = FakeUser(
+                            id = userId,
+                            name = fields["name"] ?: "",
+                            email = email,
+                            phone = fields["phone"] ?: "",
+                            city = fields["city"] ?: "",
+                            address = fields["address"] ?: "",
+                            password = fields["password"] ?: "",
+                            role = "customer",
+                            approvalStatus = "approved",
+                            avatar = "uploads/avatar_$userId.jpg"
+                        )
+                        usersByEmail[email] = user
+                        Triple(
+                            200,
+                            JSONObject().put("ok", true).put("message", "تم إنشاء الحساب").put("data", JSONObject().put("user", user.toJson())),
+                            null
+                        )
+                    }
                     "register_engineer" -> {
                         val user = FakeUser(
                             id = ++nextUserId,
@@ -622,78 +801,163 @@ class PhpIntegrationFlowTest {
         }
     }
 
+    private fun handleOrders(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        if (method == "GET") {
+            val arr = JSONArray()
+            storedOrders.forEach { arr.put(it) }
+            return Triple(200, JSONObject().put("ok", true).put("data", arr), null)
+        }
+        val body = JSONObject(rawBody.ifBlank { "{}" })
+        val action = body.optString("action")
+        val id = body.optLong("id")
+        return when (action) {
+            "update" -> {
+                val existing = storedOrders.firstOrNull { it.optLong("id") == id }
+                    ?: return Triple(404, JSONObject().put("ok", false).put("message", "الطلب غير موجود"), null)
+                existing.put("shipping_address", body.optString("shipping_address", existing.optString("shipping_address")))
+                existing.put("phone", body.optString("phone", existing.optString("phone")))
+                existing.put("notes", body.optString("notes", existing.optString("notes")))
+                Triple(200, JSONObject().put("ok", true).put("message", "تم تحديث الطلب").put("data", existing), null)
+            }
+            "delete" -> {
+                storedOrders.removeAll { it.optLong("id") == id }
+                Triple(200, JSONObject().put("ok", true).put("message", "تم حذف الطلب").put("data", true), null)
+            }
+            else -> Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("id", 999)), null)
+        }
+    }
+
     private fun handleEngineers(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
         return if (method == "GET") {
-            assertTrue(query.contains("available=1"))
             val arr = JSONArray().put(
-                JSONObject().put("id", "10").put("name", "م. عادل").put("status", "available")
+                JSONObject()
+                    .put("id", "10")
+                    .put("user_id", "101")
+                    .put("name", "م. عادل")
+                    .put("email", "adel@solar.test")
+                    .put("status", engineerAvailabilityOnServer)
             )
             Triple(200, JSONObject().put("ok", true).put("data", arr), null)
         } else {
             val body = JSONObject(rawBody)
-            val status = body.getString("status")
+            val status = body.optString("status", body.optString("availability", "available"))
+            engineerAvailabilityOnServer = status
             Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("status", status)), null)
         }
     }
 
-    private fun handleInstallations(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleInstallations(method: String, contentType: String, rawBody: String): Triple<Int, JSONObject, String?> {
         if (method != "POST") {
-            return Triple(200, JSONObject().put("ok", true).put("data", JSONArray()), null)
+            val arr = JSONArray()
+            storedInstallations.forEach { arr.put(it) }
+            return Triple(200, JSONObject().put("ok", true).put("data", arr), null)
         }
-        val body = JSONObject(rawBody)
-        val action = body.optString("action")
-        return if (action == "create") {
-            val addr = body.getString("address")
-            val cap = body.getString("system_capacity")
-            Triple(
-                200,
-                JSONObject().put(
-                    "ok", true
-                ).put(
-                    "data",
-                    JSONObject().put("id", 77).put("address", addr).put("system_capacity", cap).put("status", "pending")
-                ),
-                null
-            )
+        val fields = if (contentType.contains("multipart/form-data", ignoreCase = true)) {
+            parseMultipartTextFields(contentType, rawBody)
         } else {
-            assertEquals("accept_task", action)
-            val notes = body.getString("engineer_notes")
-            Triple(
-                200,
-                JSONObject().put(
-                    "ok", true
-                ).put(
-                    "data",
-                    JSONObject().put("id", body.getLong("id")).put("status", "accepted").put("engineer_notes", notes)
-                ),
-                null
-            )
+            null
+        }
+        val body = if (fields == null) JSONObject(rawBody.ifBlank { "{}" }) else null
+        val action = fields?.get("action") ?: body!!.optString("action")
+        return when (action) {
+            "create" -> {
+                val addr = fields?.get("address") ?: body!!.getString("address")
+                val cap = fields?.get("system_capacity") ?: body!!.getString("system_capacity")
+                val engId = fields?.get("engineer_id")?.toLongOrNull() ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
+                val imgUrl = if (fields != null) "uploads/install_img_77.png" else ""
+                val item = JSONObject()
+                    .put("id", 77)
+                    .put("address", addr)
+                    .put("system_capacity", cap)
+                    .put("status", "pending")
+                    .put("image_url", imgUrl)
+                if (engId != null) item.put("engineer_id", engId)
+                storedInstallations.removeAll { it.optLong("id") == 77L }
+                storedInstallations.add(item)
+                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+            }
+            "update" -> {
+                val targetId = fields?.get("id")?.toLongOrNull() ?: body!!.optLong("id")
+                val addr = fields?.get("address") ?: body!!.optString("address")
+                val cap = fields?.get("system_capacity") ?: body!!.optString("system_capacity")
+                val item = storedInstallations.firstOrNull { it.optLong("id") == targetId } ?: JSONObject().put("id", targetId)
+                item.put("address", addr).put("system_capacity", cap)
+                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+            }
+            "delete" -> {
+                val targetId = body!!.optLong("id")
+                storedInstallations.removeAll { it.optLong("id") == targetId }
+                Triple(200, JSONObject().put("ok", true).put("data", true), null)
+            }
+            else -> {
+                assertEquals("accept_task", action)
+                val notes = body!!.getString("engineer_notes")
+                Triple(
+                    200,
+                    JSONObject().put("ok", true).put(
+                        "data",
+                        JSONObject().put("id", body.getLong("id")).put("status", "accepted").put("engineer_notes", notes)
+                    ),
+                    null
+                )
+            }
         }
     }
 
-    private fun handleMaintenance(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleMaintenance(method: String, contentType: String, rawBody: String): Triple<Int, JSONObject, String?> {
         if (method != "POST") {
-            return Triple(200, JSONObject().put("ok", true).put("data", JSONArray()), null)
+            val arr = JSONArray()
+            storedMaintenance.forEach { arr.put(it) }
+            return Triple(200, JSONObject().put("ok", true).put("data", arr), null)
         }
-        val body = JSONObject(rawBody)
-        val title = body.getString("issue_title")
-        val desc = body.getString("issue_description")
-        val addr = body.getString("address")
-        return Triple(
-            200,
-            JSONObject().put(
-                "ok", true
-            ).put(
-                "data",
-                JSONObject().put("id", 88).put("issue_title", title).put("issue_description", desc).put("address", addr)
-            ),
+        val fields = if (contentType.contains("multipart/form-data", ignoreCase = true)) {
+            parseMultipartTextFields(contentType, rawBody)
+        } else {
             null
-        )
+        }
+        val body = if (fields == null) JSONObject(rawBody.ifBlank { "{}" }) else null
+        val action = fields?.get("action") ?: body!!.optString("action", "create")
+        return when (action) {
+            "update" -> {
+                val targetId = fields?.get("id")?.toLongOrNull() ?: body!!.optLong("id")
+                val addr = fields?.get("address") ?: body!!.optString("address")
+                val item = storedMaintenance.firstOrNull { it.optLong("id") == targetId } ?: JSONObject().put("id", targetId)
+                item.put("address", addr)
+                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+            }
+            "delete" -> {
+                val targetId = body!!.optLong("id")
+                storedMaintenance.removeAll { it.optLong("id") == targetId }
+                Triple(200, JSONObject().put("ok", true).put("data", true), null)
+            }
+            else -> {
+                val title = fields?.get("issue_title") ?: body!!.getString("issue_title")
+                val desc = fields?.get("issue_description") ?: body!!.getString("issue_description")
+                val addr = fields?.get("address") ?: body!!.getString("address")
+                val engId = fields?.get("engineer_id")?.toLongOrNull() ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
+                val imgUrl = if (fields != null) "uploads/maint_img_88.png" else ""
+                val item = JSONObject()
+                    .put("id", 88)
+                    .put("issue_title", title)
+                    .put("issue_description", desc)
+                    .put("address", addr)
+                    .put("image_url", imgUrl)
+                if (engId != null) item.put("engineer_id", engId)
+                storedMaintenance.removeAll { it.optLong("id") == 88L }
+                storedMaintenance.add(item)
+                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+            }
+        }
     }
 
     private fun handleSolarDesigns(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
         return if (method == "POST") {
             val body = JSONObject(rawBody)
+            if (body.optString("action") == "delete") {
+                val id = body.optLong("id")
+                storedDesigns.removeAll { it.optLong("id") == id }
+                return Triple(200, JSONObject().put("ok", true).put("data", true), null)
+            }
             val kwh = body.getDouble("daily_consumption_kwh")
             val kw = body.getDouble("recommended_kw")
             Triple(
@@ -759,6 +1023,7 @@ class PhpIntegrationFlowTest {
         .put("role", role)
         .put("approval_status", approvalStatus)
         .put("status", status)
+        .put("avatar", avatar)
         .put("age", age.toString())
         .put("qualification", qualification)
         .put("specialization", specialization)

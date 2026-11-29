@@ -61,13 +61,35 @@ object YemenLocaleUtils {
         return mobileRegex.matches(cleaned) || landlineRegex.matches(cleaned)
     }
 
-    fun formatYer(amount: Double): String {
-        val safe = if (amount.isNaN() || amount.isInfinite()) 0.0 else amount
-        val rounded = kotlin.math.round(safe)
-        return if (kotlin.math.abs(safe - rounded) < 0.01) {
-            String.format(Locale.US, "%,.0f ر.ي", rounded)
-        } else {
-            String.format(Locale.US, "%,.2f ر.ي", safe)
+    @Volatile
+    var activeCurrencyCode: String = "YER"
+        private set
+
+    fun updatePlatformCurrency(currencyCode: String?) {
+        val normalized = currencyCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: return
+        activeCurrencyCode = normalized
+    }
+
+    fun currencyLabel(currencyCode: String = activeCurrencyCode): String {
+        return when (currencyCode.trim().uppercase()) {
+            "SAR", "ر.س" -> "ر.س"
+            "USD", "$" -> "$"
+            "EUR", "€" -> "€"
+            "YER", "ر.ي", "" -> "ر.ي"
+            else -> currencyCode.trim()
         }
     }
+
+    fun formatMoney(amount: Double, currencyCode: String = activeCurrencyCode): String {
+        val safe = if (amount.isNaN() || amount.isInfinite()) 0.0 else amount
+        val rounded = kotlin.math.round(safe)
+        val unit = currencyLabel(currencyCode)
+        return if (kotlin.math.abs(safe - rounded) < 0.01) {
+            String.format(Locale.US, "%,.0f %s", rounded, unit)
+        } else {
+            String.format(Locale.US, "%,.2f %s", safe, unit)
+        }
+    }
+
+    fun formatYer(amount: Double): String = formatMoney(amount, activeCurrencyCode)
 }

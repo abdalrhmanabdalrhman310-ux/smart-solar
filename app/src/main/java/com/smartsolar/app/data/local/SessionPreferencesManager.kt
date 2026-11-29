@@ -72,6 +72,7 @@ class SessionPreferencesManager(
         val AVATAR_URL = stringPreferencesKey("avatar_url")
         val ROLE = stringPreferencesKey("role")
         val APPROVAL_STATUS = stringPreferencesKey("approval_status")
+        val ENGINEER_ID = longPreferencesKey("engineer_id")
         val AGE = intPreferencesKey("age")
         val SPECIALIZATION = stringPreferencesKey("specialization")
         val QUALIFICATION = stringPreferencesKey("qualification")
@@ -128,6 +129,7 @@ class SessionPreferencesManager(
                 approvalStatus = ApprovalStatus.fromApi(prefs[Keys.APPROVAL_STATUS]),
                 token = prefs[Keys.AUTH_TOKEN].orEmpty(),
                 rememberSession = true,
+                engineerId = prefs[Keys.ENGINEER_ID] ?: 0L,
                 age = prefs[Keys.AGE] ?: 0,
                 specialization = prefs[Keys.SPECIALIZATION].orEmpty(),
                 qualification = prefs[Keys.QUALIFICATION].orEmpty(),
@@ -216,6 +218,7 @@ class SessionPreferencesManager(
                 prefs[Keys.AVATAR_URL] = session.avatarUrl
                 prefs[Keys.ROLE] = session.role.apiValue
                 prefs[Keys.APPROVAL_STATUS] = session.approvalStatus.apiValue
+                prefs[Keys.ENGINEER_ID] = session.engineerId
                 prefs[Keys.AGE] = session.age
                 prefs[Keys.SPECIALIZATION] = session.specialization
                 prefs[Keys.QUALIFICATION] = session.qualification
@@ -233,6 +236,13 @@ class SessionPreferencesManager(
         } else {
             _ephemeralSession.value = session
             clearPersistedAuthFields()
+        }
+    }
+
+    suspend fun updateEngineerAvailabilityInSession(availability: EngineerAvailability) {
+        val current = getCurrentSession()
+        if (current.isAuthenticated) {
+            saveUserSession(current.copy(availability = availability))
         }
     }
 
@@ -255,6 +265,7 @@ class SessionPreferencesManager(
             prefs.remove(Keys.AVATAR_URL)
             prefs.remove(Keys.ROLE)
             prefs.remove(Keys.APPROVAL_STATUS)
+            prefs.remove(Keys.ENGINEER_ID)
             prefs.remove(Keys.AGE)
             prefs.remove(Keys.SPECIALIZATION)
             prefs.remove(Keys.QUALIFICATION)

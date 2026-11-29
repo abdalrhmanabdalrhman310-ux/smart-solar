@@ -6,3 +6,13 @@ plugins {
   alias(libs.plugins.secrets) apply false
   alias(libs.plugins.google.services) apply false
 }
+
+tasks.register("exportSmartSolarApk") {
+  dependsOn(":app:assembleDebug")
+  val src = layout.projectDirectory.file("app/build/outputs/apk/debug/app-debug.apk").asFile
+  val dst = layout.projectDirectory.file("SmartSolar.apk").asFile
+  doLast {
+    src.copyTo(dst, overwrite = true)
+    println("SmartSolar.apk updated: ${dst.length()} bytes")
+  }
+}

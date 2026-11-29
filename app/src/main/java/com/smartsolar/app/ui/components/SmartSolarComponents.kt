@@ -396,9 +396,10 @@ fun EngineerAvailabilityBadge(availability: EngineerAvailability) {
 fun TaskStatusBadge(status: TaskStatus) {
     val (bg, fg) = when (status) {
         TaskStatus.PENDING -> SolarAmberSoft to SolarAmberAccent
+        TaskStatus.ASSIGNED -> SolarBlueSoft to SolarBlueInfo
         TaskStatus.ACCEPTED -> SolarBlueSoft to SolarBlueInfo
         TaskStatus.IN_PROGRESS -> SolarGreenLight to SolarGreenDark
-        TaskStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
+        TaskStatus.COMPLETED, TaskStatus.RESOLVED -> SolarGreenLight to SolarGreenDark
         TaskStatus.CANCELLED -> SolarRedSoft to SolarRedError
     }
     StatusPill(label = status.arabicLabel, background = bg, foreground = fg)

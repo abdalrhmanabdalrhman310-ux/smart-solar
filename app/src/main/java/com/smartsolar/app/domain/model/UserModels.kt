@@ -60,6 +60,7 @@ data class UserSession(
     val token: String = "",
     val rememberSession: Boolean = false,
     // Engineer-specific optional metadata
+    val engineerId: Long = 0L,
     val age: Int = 0,
     val specialization: String = "",
     val qualification: String = "",

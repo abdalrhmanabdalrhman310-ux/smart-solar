@@ -1,9 +1,13 @@
 package com.smartsolar.app.data.repository
 
+import android.content.Context
+import android.net.Uri
 import com.smartsolar.app.data.remote.CreateInstallationRequestDto
 import com.smartsolar.app.data.remote.CreateMaintenanceRequestDto
 import com.smartsolar.app.data.remote.EngineerDto
+import com.smartsolar.app.data.remote.GenericActionRequestDto
 import com.smartsolar.app.data.remote.MarkNotificationReadRequestDto
+import com.smartsolar.app.data.remote.MultipartUploadHelper
 import com.smartsolar.app.data.remote.NetworkClientFactory
 import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
@@ -13,6 +17,8 @@ import com.smartsolar.app.data.remote.SaveSolarDesignRequestDto
 import com.smartsolar.app.data.remote.ServiceTaskDto
 import com.smartsolar.app.data.remote.SubmitRatingRequestDto
 import com.smartsolar.app.data.remote.UpdateAvailabilityRequestDto
+import com.smartsolar.app.data.remote.UpdateInstallationRequestDto
+import com.smartsolar.app.data.remote.UpdateMaintenanceRequestDto
 import com.smartsolar.app.data.remote.UpdateTaskStatusRequestDto
 import com.smartsolar.app.domain.calculator.SolarSystemCalculator
 import com.smartsolar.app.domain.model.AppNotification
@@ -24,9 +30,11 @@ import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.SolarDesignResult
 import com.smartsolar.app.domain.model.TaskStatus
+import okhttp3.MultipartBody
 
 class ServicesRepository(
-    private val networkFactory: NetworkClientFactory
+    private val networkFactory: NetworkClientFactory,
+    private val context: Context? = null
 ) {
     private val api get() = networkFactory.apiService
 
@@ -124,18 +132,50 @@ class ServicesRepository(
         systemDetails: String,
         description: String,
         requestedDate: String,
-        engineerId: Long?
+        engineerId: Long?,
+        siteImageUri: Uri? = null
     ): NetworkResult<ServiceTask> {
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
-            api.createInstallation(
-                CreateInstallationRequestDto(
-                    address = location.trim(),
-                    systemCapacity = systemDetails.trim(),
-                    description = description.trim(),
-                    requestedDate = requestedDate.trim(),
-                    engineerId = engineerId
-                )
+        var imagePart: MultipartBody.Part? = null
+        if (siteImageUri != null) {
+            val ctx = context ?: return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر الوصول إلى الصورة المحددة على هذا الجهاز.",
+                phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS,
+                needsPhpConfirmation = false
             )
+            when (val prepared = MultipartUploadHelper.prepareImagePart(ctx, siteImageUri, "image")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> imagePart = prepared.part
+                is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                    type = NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = prepared.arabicReason,
+                    phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS,
+                    needsPhpConfirmation = false
+                )
+            }
+        }
+
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
+            if (imagePart != null) {
+                api.createInstallationMultipart(
+                    action = MultipartUploadHelper.textPart("create"),
+                    address = MultipartUploadHelper.textPart(location.trim()),
+                    systemCapacity = MultipartUploadHelper.textPart(systemDetails.trim()),
+                    description = MultipartUploadHelper.textPart(description.trim()),
+                    requestedDate = MultipartUploadHelper.textPart(requestedDate.trim()),
+                    engineerId = engineerId?.takeIf { it > 0L }?.let { MultipartUploadHelper.textPart(it.toString()) },
+                    image = imagePart
+                )
+            } else {
+                api.createInstallation(
+                    CreateInstallationRequestDto(
+                        address = location.trim(),
+                        systemCapacity = systemDetails.trim(),
+                        description = description.trim(),
+                        requestedDate = requestedDate.trim(),
+                        engineerId = engineerId
+                    )
+                )
+            }
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -165,25 +205,156 @@ class ServicesRepository(
         }
     }
 
+    suspend fun updateInstallationRequest(
+        id: Long,
+        location: String,
+        systemDetails: String,
+        description: String,
+        requestedDate: String,
+        siteImageUri: Uri? = null
+    ): NetworkResult<ServiceTask> {
+        var imagePart: MultipartBody.Part? = null
+        if (siteImageUri != null) {
+            val ctx = context ?: return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر الوصول إلى الصورة المحددة على هذا الجهاز.",
+                phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS,
+                needsPhpConfirmation = false
+            )
+            when (val prepared = MultipartUploadHelper.prepareImagePart(ctx, siteImageUri, "image")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> imagePart = prepared.part
+                is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                    type = NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = prepared.arabicReason,
+                    phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS,
+                    needsPhpConfirmation = false
+                )
+            }
+        }
+
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
+            if (imagePart != null) {
+                api.updateInstallationMultipart(
+                    action = MultipartUploadHelper.textPart("update"),
+                    id = MultipartUploadHelper.textPart(id.toString()),
+                    address = MultipartUploadHelper.textPart(location.trim()),
+                    systemCapacity = MultipartUploadHelper.textPart(systemDetails.trim()),
+                    description = MultipartUploadHelper.textPart(description.trim()),
+                    requestedDate = MultipartUploadHelper.textPart(requestedDate.trim()),
+                    image = imagePart
+                )
+            } else {
+                api.updateInstallation(
+                    UpdateInstallationRequestDto(
+                        id = id,
+                        address = location.trim(),
+                        systemCapacity = systemDetails.trim(),
+                        description = description.trim(),
+                        requestedDate = requestedDate.trim()
+                    )
+                )
+            }
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تعديل طلب التركيب." },
+                        phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS
+                    )
+                } else {
+                    val task = resp.data?.toDomain(ServiceType.INSTALLATION) ?: ServiceTask(
+                        id = id,
+                        requestNumber = "#$id",
+                        serviceType = ServiceType.INSTALLATION,
+                        location = location.trim(),
+                        systemDetails = systemDetails.trim(),
+                        description = description.trim(),
+                        requestedDate = requestedDate.trim()
+                    )
+                    NetworkResult.Success(task, resp.resolvedMessage().ifBlank { "تم تعديل طلب التركيب بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteInstallationRequest(id: Long): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
+            api.deleteInstallation(GenericActionRequestDto(action = "delete", id = id))
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف طلب التركيب." },
+                        phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف طلب التركيب بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
     suspend fun createMaintenanceRequest(
         systemDetails: String,
         issueType: String,
         faultDetails: String,
         location: String,
         requestedDate: String,
-        engineerId: Long?
+        engineerId: Long?,
+        faultImageUri: Uri? = null
     ): NetworkResult<ServiceTask> {
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
-            api.createMaintenance(
-                CreateMaintenanceRequestDto(
-                    systemCapacity = systemDetails.trim(),
-                    issueTitle = issueType.trim(),
-                    issueDescription = faultDetails.trim(),
-                    address = location.trim(),
-                    requestedDate = requestedDate.trim(),
-                    engineerId = engineerId
-                )
+        var imagePart: MultipartBody.Part? = null
+        if (faultImageUri != null) {
+            val ctx = context ?: return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر الوصول إلى الصورة المحددة على هذا الجهاز.",
+                phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE,
+                needsPhpConfirmation = false
             )
+            when (val prepared = MultipartUploadHelper.prepareImagePart(ctx, faultImageUri, "image")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> imagePart = prepared.part
+                is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                    type = NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = prepared.arabicReason,
+                    phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE,
+                    needsPhpConfirmation = false
+                )
+            }
+        }
+
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
+            if (imagePart != null) {
+                api.createMaintenanceMultipart(
+                    action = MultipartUploadHelper.textPart("create"),
+                    systemCapacity = MultipartUploadHelper.textPart(systemDetails.trim()),
+                    issueTitle = MultipartUploadHelper.textPart(issueType.trim()),
+                    issueDescription = MultipartUploadHelper.textPart(faultDetails.trim()),
+                    address = MultipartUploadHelper.textPart(location.trim()),
+                    requestedDate = MultipartUploadHelper.textPart(requestedDate.trim()),
+                    engineerId = engineerId?.takeIf { it > 0L }?.let { MultipartUploadHelper.textPart(it.toString()) },
+                    image = imagePart
+                )
+            } else {
+                api.createMaintenance(
+                    CreateMaintenanceRequestDto(
+                        systemCapacity = systemDetails.trim(),
+                        issueTitle = issueType.trim(),
+                        issueDescription = faultDetails.trim(),
+                        address = location.trim(),
+                        requestedDate = requestedDate.trim(),
+                        engineerId = engineerId
+                    )
+                )
+            }
         }
         return when (result) {
             is NetworkResult.Success -> {
@@ -207,6 +378,108 @@ class ServicesRepository(
                         requestedDate = requestedDate
                     )
                     NetworkResult.Success(task, resp.resolvedMessage().ifBlank { "تم إرسال طلب الصيانة بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun updateMaintenanceRequest(
+        id: Long,
+        systemDetails: String,
+        issueType: String,
+        faultDetails: String,
+        location: String,
+        requestedDate: String,
+        faultImageUri: Uri? = null
+    ): NetworkResult<ServiceTask> {
+        var imagePart: MultipartBody.Part? = null
+        if (faultImageUri != null) {
+            val ctx = context ?: return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر الوصول إلى الصورة المحددة على هذا الجهاز.",
+                phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE,
+                needsPhpConfirmation = false
+            )
+            when (val prepared = MultipartUploadHelper.prepareImagePart(ctx, faultImageUri, "image")) {
+                is MultipartUploadHelper.PreparedPart.Valid -> imagePart = prepared.part
+                is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                    type = NetworkErrorType.VALIDATION_ERROR,
+                    arabicMessage = prepared.arabicReason,
+                    phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE,
+                    needsPhpConfirmation = false
+                )
+            }
+        }
+
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
+            if (imagePart != null) {
+                api.updateMaintenanceMultipart(
+                    action = MultipartUploadHelper.textPart("update"),
+                    id = MultipartUploadHelper.textPart(id.toString()),
+                    systemCapacity = MultipartUploadHelper.textPart(systemDetails.trim()),
+                    issueTitle = MultipartUploadHelper.textPart(issueType.trim()),
+                    issueDescription = MultipartUploadHelper.textPart(faultDetails.trim()),
+                    address = MultipartUploadHelper.textPart(location.trim()),
+                    requestedDate = MultipartUploadHelper.textPart(requestedDate.trim()),
+                    image = imagePart
+                )
+            } else {
+                api.updateMaintenance(
+                    UpdateMaintenanceRequestDto(
+                        id = id,
+                        systemCapacity = systemDetails.trim(),
+                        issueTitle = issueType.trim(),
+                        issueDescription = faultDetails.trim(),
+                        address = location.trim(),
+                        requestedDate = requestedDate.trim()
+                    )
+                )
+            }
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تعديل طلب الصيانة." },
+                        phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE
+                    )
+                } else {
+                    val task = resp.data?.toDomain(ServiceType.MAINTENANCE) ?: ServiceTask(
+                        id = id,
+                        requestNumber = "#$id",
+                        serviceType = ServiceType.MAINTENANCE,
+                        location = location.trim(),
+                        systemDetails = systemDetails.trim(),
+                        issueType = issueType.trim(),
+                        description = faultDetails.trim(),
+                        requestedDate = requestedDate.trim()
+                    )
+                    NetworkResult.Success(task, resp.resolvedMessage().ifBlank { "تم تعديل طلب الصيانة بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteMaintenanceRequest(id: Long): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
+            api.deleteMaintenance(GenericActionRequestDto(action = "delete", id = id))
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف طلب الصيانة." },
+                        phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف طلب الصيانة بنجاح." })
                 }
             }
             is NetworkResult.Error -> result
@@ -360,7 +633,7 @@ class ServicesRepository(
                         phpEndpoint = PhpEndpointContract.FILE_SOLAR_DESIGNS
                     )
                 } else {
-                    val list = (resp.data?.designs ?: resp.data?.items.orEmpty()).map { dto ->
+                    val list = (resp.data?.designs ?: resp.data?.solarDesigns ?: resp.data?.items.orEmpty()).map { dto ->
                         SavedSolarDesign(
                             id = dto.id,
                             title = dto.title ?: "تصميم #${dto.id}",
@@ -377,6 +650,27 @@ class ServicesRepository(
                         )
                     }
                     NetworkResult.Success(list)
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteSolarDesign(designId: Long): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_SOLAR_DESIGNS) {
+            api.deleteSolarDesign(GenericActionRequestDto(action = "delete", id = designId))
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف التصميم المحفوظ." },
+                        phpEndpoint = PhpEndpointContract.FILE_SOLAR_DESIGNS
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف التصميم بنجاح." })
                 }
             }
             is NetworkResult.Error -> result
@@ -562,7 +856,7 @@ class ServicesRepository(
         )
     }
 
-    private fun ServiceTaskDto.toDomain(type: ServiceType): ServiceTask {
+    private suspend fun ServiceTaskDto.toDomain(type: ServiceType): ServiceTask {
         return ServiceTask(
             id = id,
             requestNumber = requestNumber?.takeIf { it.isNotBlank() } ?: "#$id",
@@ -576,8 +870,10 @@ class ServicesRepository(
             description = issueDescription?.takeIf { it.isNotBlank() }
                 ?: description?.takeIf { it.isNotBlank() }
                 ?: faultDetails.orEmpty(),
-            engineerId = engineerId,
+            engineerId = engineerId ?: assignedEngineerId,
+            engineerUserId = engineerUserId,
             engineerName = engineerName.orEmpty(),
+            imageUrl = networkFactory.resolveAssetUrl(imageUrl ?: image ?: faultImage ?: siteImage),
             status = TaskStatus.fromApi(status),
             technicalReport = engineerNotes?.takeIf { it.isNotBlank() } ?: technicalReport.orEmpty(),
             requestedDate = requestedDate.orEmpty(),

@@ -1,5 +1,6 @@
 package com.smartsolar.app.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -149,7 +150,13 @@ class AppSessionViewModel(
         }
     }
 
-    fun updateProfile(fullName: String, phone: String, city: String, address: String) {
+    fun updateProfile(
+        fullName: String,
+        phone: String,
+        city: String,
+        address: String,
+        avatarUri: Uri? = null
+    ) {
         viewModelScope.launch {
             if (fullName.trim().length < 3) {
                 _profileActionState.value = NetworkResult.Error(
@@ -166,7 +173,7 @@ class AppSessionViewModel(
                 return@launch
             }
             _profileActionState.value = NetworkResult.Loading
-            _profileActionState.value = authRepository.updateProfile(fullName, phone, city, address)
+            _profileActionState.value = authRepository.updateProfile(fullName, phone, city, address, avatarUri)
         }
     }
 

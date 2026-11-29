@@ -203,7 +203,36 @@ fun ServerSettingsScreen(
                                 }
                             }
                             is ConnectionTestState.Success -> {
-                                InlineResultBanner(message = state.message, isSuccess = true)
+                                val serverCurrency = state.settings?.currency?.trim()?.uppercase().orEmpty()
+                                val summary = buildString {
+                                    append(state.message)
+                                    if (!state.settings?.siteName.isNullOrBlank()) {
+                                        append(" • ${state.settings?.siteName}")
+                                    }
+                                    if (serverCurrency.isNotBlank()) {
+                                        append(" (العملة: $serverCurrency)")
+                                    }
+                                }
+                                InlineResultBanner(message = summary, isSuccess = true)
+                                if (serverCurrency.isNotBlank() && serverCurrency != "YER") {
+                                    Surface(
+                                        color = SolarAmberSoft,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = SolarAmberAccent)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "تنبيه العملة: الخادم مُعدّ بعملة ($serverCurrency). يتم عرض الأسعار بهذه العملة تلقائياً؛ تأكد من توافق أسعار المنتجات مع هذه العملة أو تحديثها في settings.php إلى YER.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SolarTextPrimary
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             is ConnectionTestState.Failure -> {
                                 InlineResultBanner(

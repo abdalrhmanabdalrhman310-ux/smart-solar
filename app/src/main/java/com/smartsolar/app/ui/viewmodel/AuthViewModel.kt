@@ -64,7 +64,8 @@ class AuthViewModel(
         city: String,
         password: String,
         confirmPassword: String,
-        address: String
+        address: String,
+        avatarUri: Uri? = null
     ) {
         if (_authResult.value is NetworkResult.Loading) return
         val error = validateCommonFields(fullName, email, phone, password)
@@ -80,7 +81,15 @@ class AuthViewModel(
         }
         viewModelScope.launch {
             _authResult.value = NetworkResult.Loading
-            _authResult.value = authRepository.registerCustomer(fullName, email, phone, city, password, address)
+            _authResult.value = authRepository.registerCustomer(
+                fullName = fullName,
+                email = email,
+                phone = phone,
+                city = city,
+                password = password,
+                address = address,
+                avatarUri = avatarUri
+            )
         }
     }
 

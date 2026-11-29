@@ -51,5 +51,45 @@ class SolarSystemCalculatorTest {
         // Battery Wh = 7800 / (0.8 * 0.9) = 10833.33 Wh -> ceil(10833.33 / 4800) = 3 batteries
         assertTrue(result.requiredBatteryCapacityWh > 10800.0)
         assertEquals(3, result.batteryCount)
+        assertEquals(false, result.peakLoadEstimated)
+    }
+
+    @Test
+    fun `direct total consumption sizes system accurately with estimated or explicit peak load`() {
+        val assumptions = SolarAssumptions(
+            peakSunHours = 5.0,
+            systemEfficiency = 0.78,
+            batteryDepthOfDischarge = 0.80,
+            batteryEfficiency = 0.90,
+            autonomyDays = 1.0,
+            systemVoltage = 48,
+            singlePanelWatts = 550,
+            singleBatteryAh = 100,
+            singleBatteryVoltage = 48,
+            inverterSafetyFactor = 1.25
+        )
+
+        val estimatedResult = SolarSystemCalculator.calculateFromTotalConsumption(
+            dailyConsumptionKwh = 7.8,
+            peakLoadWatts = null,
+            assumptions = assumptions
+        )
+        assertTrue(estimatedResult.peakLoadEstimated)
+        assertEquals(7.8, estimatedResult.dailyConsumptionKwh, 0.01)
+        assertEquals(4, estimatedResult.panelCount)
+        assertEquals(3, estimatedResult.batteryCount)
+        assertTrue(estimatedResult.totalLoadWatts > 0.0)
+        assertTrue(estimatedResult.recommendedInverterWatts > 0)
+
+        val explicitResult = SolarSystemCalculator.calculateFromTotalConsumption(
+            dailyConsumptionKwh = 7.8,
+            peakLoadWatts = 1600.0,
+            assumptions = assumptions
+        )
+        assertEquals(false, explicitResult.peakLoadEstimated)
+        assertEquals(1600.0, explicitResult.totalLoadWatts, 0.01)
+        assertEquals(2000, explicitResult.recommendedInverterWatts)
+        assertEquals(4, explicitResult.panelCount)
+        assertEquals(3, explicitResult.batteryCount)
     }
 }

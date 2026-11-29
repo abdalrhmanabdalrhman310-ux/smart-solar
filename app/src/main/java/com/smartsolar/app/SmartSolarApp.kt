@@ -13,7 +13,7 @@ class AppContainer(application: Application) {
     val networkFactory = NetworkClientFactory(application, sessionPreferences, moshi)
     val authRepository = AuthRepository(application, networkFactory, sessionPreferences)
     val catalogRepository = CatalogRepository(application, networkFactory)
-    val servicesRepository = ServicesRepository(networkFactory)
+    val servicesRepository = ServicesRepository(networkFactory, application)
 }
 
 class SmartSolarApp : Application() {

@@ -62,6 +62,7 @@ class SolarScreensRobolectricTest {
 
         composeTestRule.onNodeWithTag("auth_tab_client_register").performScrollTo().performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("client_reg_avatar_picker").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("client_reg_city_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("client_reg_address_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("client_reg_confirm_password_input").performScrollTo().assertIsDisplayed()
@@ -155,6 +156,21 @@ class SolarScreensRobolectricTest {
         composeTestRule.onNodeWithText("تكلفة تقديرية استرشادية (ر.ي)").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("calc_saved_designs_section").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("التصاميم المحفوظة").performScrollTo().assertIsDisplayed()
+
+        // Also enter second appliance row simultaneously and verify combined consumption
+        composeTestRule.onNodeWithTag("calc_device_name_input_1").performScrollTo().performTextInput("إنارة")
+        composeTestRule.onNodeWithTag("calc_watts_input_1").performScrollTo().performTextInput("100")
+        composeTestRule.onNodeWithTag("calc_hours_input_1").performScrollTo().performTextInput("5")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("1100 واط").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("4.50 كيلوواط/ساعة").performScrollTo().assertIsDisplayed()
+
+        // Switch to direct total consumption mode and calculate directly
+        composeTestRule.onNodeWithTag("calc_mode_direct").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("calc_direct_kwh_input").performScrollTo().performTextInput("10")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("10.00 كيلوواط/ساعة").performScrollTo().assertIsDisplayed()
     }
 
     @Test

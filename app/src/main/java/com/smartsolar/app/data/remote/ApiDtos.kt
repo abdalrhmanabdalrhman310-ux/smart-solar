@@ -60,7 +60,8 @@ data class AuthUserDto(
     @Json(name = "store_description") val storeDescription: String? = null,
     @Json(name = "store_logo") val storeLogo: String? = null,
     @Json(name = "store_image") val storeImage: String? = null,
-    @Json(name = "commercial_register") val commercialRegister: String? = null
+    @Json(name = "commercial_register") val commercialRegister: String? = null,
+    @Json(name = "engineer_id") val engineerId: Long? = null
 )
 
 data class AuthPayloadDto(
@@ -97,7 +98,8 @@ data class AuthPayloadDto(
     @Json(name = "store_description") val storeDescription: String? = null,
     @Json(name = "store_logo") val storeLogo: String? = null,
     @Json(name = "store_image") val storeImage: String? = null,
-    @Json(name = "commercial_register") val commercialRegister: String? = null
+    @Json(name = "commercial_register") val commercialRegister: String? = null,
+    @Json(name = "engineer_id") val engineerId: Long? = null
 ) {
     fun resolvedUser(): AuthUserDto? {
         if (user != null) return user
@@ -141,7 +143,8 @@ data class AuthPayloadDto(
                 storeDescription = storeDescription,
                 storeLogo = storeLogo,
                 storeImage = storeImage,
-                commercialRegister = commercialRegister
+                commercialRegister = commercialRegister,
+                engineerId = engineerId
             )
         }
         return null
@@ -240,6 +243,15 @@ data class CreateOrderItemRequestDto(
     val quantity: Int
 )
 
+data class UpdateOrderRequestDto(
+    val action: String = "update",
+    val id: Long,
+    @Json(name = "shipping_address") val shippingAddress: String,
+    val phone: String,
+    val notes: String,
+    val items: List<CreateOrderItemRequestDto>
+)
+
 data class EngineerDto(
     val id: Long = 0L,
     @Json(name = "user_id") val userId: Long? = null,
@@ -275,7 +287,8 @@ data class EngineersPayloadDto(
 
 data class UpdateAvailabilityRequestDto(
     val action: String = "update_availability",
-    val status: String
+    val status: String,
+    val availability: String = status
 )
 
 data class ServiceTaskDto(
@@ -294,7 +307,13 @@ data class ServiceTaskDto(
     val description: String? = null,
     @Json(name = "fault_details") val faultDetails: String? = null,
     @Json(name = "engineer_id") val engineerId: Long? = null,
+    @Json(name = "assigned_engineer_id") val assignedEngineerId: Long? = null,
+    @Json(name = "engineer_user_id") val engineerUserId: Long? = null,
     @Json(name = "engineer_name") val engineerName: String? = null,
+    val image: String? = null,
+    @Json(name = "image_url") val imageUrl: String? = null,
+    @Json(name = "site_image") val siteImage: String? = null,
+    @Json(name = "fault_image") val faultImage: String? = null,
     val status: String? = null,
     @Json(name = "engineer_notes") val engineerNotes: String? = null,
     @Json(name = "technical_report") val technicalReport: String? = null,
@@ -308,6 +327,7 @@ data class ServiceTasksPayloadDto(
     val installations: List<ServiceTaskDto>? = null,
     val maintenance: List<ServiceTaskDto>? = null,
     val tasks: List<ServiceTaskDto>? = null,
+    val requests: List<ServiceTaskDto>? = null,
     val items: List<ServiceTaskDto>? = null
 )
 
@@ -320,6 +340,15 @@ data class CreateInstallationRequestDto(
     @Json(name = "engineer_id") val engineerId: Long? = null
 )
 
+data class UpdateInstallationRequestDto(
+    val action: String = "update",
+    val id: Long,
+    val address: String,
+    @Json(name = "system_capacity") val systemCapacity: String,
+    val description: String,
+    @Json(name = "requested_date") val requestedDate: String
+)
+
 data class CreateMaintenanceRequestDto(
     val action: String = "create",
     @Json(name = "system_capacity") val systemCapacity: String,
@@ -328,6 +357,16 @@ data class CreateMaintenanceRequestDto(
     val address: String,
     @Json(name = "requested_date") val requestedDate: String,
     @Json(name = "engineer_id") val engineerId: Long? = null
+)
+
+data class UpdateMaintenanceRequestDto(
+    val action: String = "update",
+    val id: Long,
+    @Json(name = "system_capacity") val systemCapacity: String,
+    @Json(name = "issue_title") val issueTitle: String,
+    @Json(name = "issue_description") val issueDescription: String,
+    val address: String,
+    @Json(name = "requested_date") val requestedDate: String
 )
 
 data class UpdateTaskStatusRequestDto(
@@ -370,6 +409,7 @@ data class SolarDesignDto(
 
 data class SolarDesignsPayloadDto(
     val designs: List<SolarDesignDto>? = null,
+    @Json(name = "solar_designs") val solarDesigns: List<SolarDesignDto>? = null,
     val items: List<SolarDesignDto>? = null
 )
 

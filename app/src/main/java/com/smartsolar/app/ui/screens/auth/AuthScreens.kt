@@ -263,8 +263,17 @@ fun AuthScreen(
                         )
                         AuthModeTab.CLIENT_REGISTER -> ClientRegisterForm(
                             isLoading = isLoading,
-                            onSubmit = { name, email, phone, city, pass, confirmPass, address ->
-                                authViewModel.registerClient(name, email, phone, city, pass, confirmPass, address)
+                            onSubmit = { name, email, phone, city, pass, confirmPass, address, avatarUri ->
+                                authViewModel.registerClient(
+                                    fullName = name,
+                                    email = email,
+                                    phone = phone,
+                                    city = city,
+                                    password = pass,
+                                    confirmPassword = confirmPass,
+                                    address = address,
+                                    avatarUri = avatarUri
+                                )
                             }
                         )
                         AuthModeTab.ENGINEER_REGISTER -> EngineerRegisterForm(
@@ -403,7 +412,7 @@ private fun LoginForm(
 @Composable
 private fun ClientRegisterForm(
     isLoading: Boolean,
-    onSubmit: (String, String, String, String, String, String, String) -> Unit
+    onSubmit: (String, String, String, String, String, String, String, Uri?) -> Unit
 ) {
     var fullName by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
@@ -413,11 +422,18 @@ private fun ClientRegisterForm(
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var showPassword by rememberSaveable { mutableStateOf(false) }
+    var avatarUri by remember { mutableStateOf<Uri?>(null) }
 
     Text(
         text = "إنشاء حساب عميل جديد",
         style = MaterialTheme.typography.headlineSmall,
         color = SolarTextPrimary
+    )
+    SingleImagePickerField(
+        label = "الصورة الشخصية (اختياري)",
+        selectedUri = avatarUri,
+        onImageSelected = { avatarUri = it },
+        testTag = "client_reg_avatar_picker"
     )
     OutlinedTextField(
         value = fullName,
@@ -488,7 +504,7 @@ private fun ClientRegisterForm(
         modifier = Modifier.fillMaxWidth().testTag("client_reg_confirm_password_input")
     )
     Button(
-        onClick = { onSubmit(fullName, email, phone, city, password, confirmPassword, address) },
+        onClick = { onSubmit(fullName, email, phone, city, password, confirmPassword, address, avatarUri) },
         enabled = !isLoading,
         modifier = Modifier
             .fillMaxWidth()

@@ -21,11 +21,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -33,6 +36,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.calculator.SolarSystemCalculator
+import com.smartsolar.app.domain.model.CalculatorInputMode
 import com.smartsolar.app.domain.model.SavedSolarDesign
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
@@ -92,19 +98,22 @@ fun SolarCalculatorScreen(
     onBackClick: (() -> Unit)? = null,
     onRequireAuth: () -> Unit = {}
 ) {
+    val calculatorMode by clientViewModel.calculatorMode.collectAsState()
+    val batchDrafts by clientViewModel.batchDrafts.collectAsState()
+    val directConsumptionText by clientViewModel.directConsumptionText.collectAsState()
+    val directInputIsMonthly by clientViewModel.directInputIsMonthly.collectAsState()
+    val directPeakLoadWattsText by clientViewModel.directPeakLoadWattsText.collectAsState()
     val appliances by clientViewModel.appliances.collectAsState()
     val assumptions by clientViewModel.assumptions.collectAsState()
     val result by clientViewModel.designResult.collectAsState()
     val saveState by clientViewModel.saveDesignState.collectAsState()
     val savedDesignsState by clientViewModel.savedDesignsState.collectAsState()
+    val deleteDesignState by clientViewModel.deleteDesignState.collectAsState()
 
-    var deviceName by rememberSaveable { mutableStateOf("") }
-    var powerWattsText by rememberSaveable { mutableStateOf("") }
-    var quantityText by rememberSaveable { mutableStateOf("1") }
-    var hoursText by rememberSaveable { mutableStateOf("") }
     var designTitle by rememberSaveable { mutableStateOf("تصميم منظومة المنزل") }
     var showAssumptionsEditor by rememberSaveable { mutableStateOf(false) }
     var inspectedDesign by remember { mutableStateOf<SavedSolarDesign?>(null) }
+    var pendingDeleteDesign by remember { mutableStateOf<SavedSolarDesign?>(null) }
 
     LaunchedEffect(session.isAuthenticated) {
         if (session.isAuthenticated && session.token != "guest_compat") {
@@ -161,7 +170,7 @@ fun SolarCalculatorScreen(
                                 color = SolarTextPrimary
                             )
                             Text(
-                                text = "أضف أجهزتك الكهربائية مع القدرة بالواط وساعات التشغيل لحساب المتطلبات الهندسية التقريبية.",
+                                text = "أدخل جميع أجهزتك دفعة واحدة أو أدخل إجمالي الاستهلاك مباشرة ليتم حساب مكونات المنظومة تلقائياً.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SolarTextSecondary
                             )
@@ -169,124 +178,272 @@ fun SolarCalculatorScreen(
                     }
                 }
 
-                // Add Appliance Form
+                // Mode Switcher Card
                 SolarCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("إضافة جهاز كهربائي", style = MaterialTheme.typography.titleMedium)
-
-                        // Quick helper presets to fill inputs (never auto-added!)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("طريقة حساب الاستهلاك", style = MaterialTheme.typography.titleSmall, color = SolarTextPrimary)
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf(
-                                Triple("ثلاجة", "180", "12"),
-                                Triple("مكيف انفرتر", "1200", "6"),
-                                Triple("إنارة LED", "15", "8"),
-                                Triple("تلفاز", "120", "5"),
-                                Triple("غسالة", "500", "2")
-                            ).forEach { (name, watts, hrs) ->
-                                AssistChip(
-                                    onClick = {
-                                        deviceName = name
-                                        powerWattsText = watts
-                                        hoursText = hrs
-                                    },
-                                    label = { Text(name, style = MaterialTheme.typography.labelSmall) }
+                            FilterChip(
+                                selected = calculatorMode == CalculatorInputMode.APPLIANCES_BATCH,
+                                onClick = { clientViewModel.setCalculatorMode(CalculatorInputMode.APPLIANCES_BATCH) },
+                                label = { Text("إدخال الأجهزة دفعة واحدة") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ListAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                modifier = Modifier.testTag("calc_mode_batch"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SolarGreenPrimary,
+                                    selectedLabelColor = SolarWhite,
+                                    selectedLeadingIconColor = SolarWhite
                                 )
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = deviceName,
-                            onValueChange = { deviceName = it },
-                            label = { Text("اسم الجهاز الكهربائي") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("calc_device_name_input")
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = powerWattsText,
-                                onValueChange = { powerWattsText = it },
-                                label = { Text("القدرة (واط)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f).testTag("calc_watts_input")
                             )
-                            OutlinedTextField(
-                                value = quantityText,
-                                onValueChange = { quantityText = it },
-                                label = { Text("العدد") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                singleLine = true,
-                                modifier = Modifier.weight(0.7f).testTag("calc_qty_input")
+                            FilterChip(
+                                selected = calculatorMode == CalculatorInputMode.DIRECT_TOTAL_CONSUMPTION,
+                                onClick = { clientViewModel.setCalculatorMode(CalculatorInputMode.DIRECT_TOTAL_CONSUMPTION) },
+                                label = { Text("إدخال الاستهلاك الكامل") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                modifier = Modifier.testTag("calc_mode_direct"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SolarGreenPrimary,
+                                    selectedLabelColor = SolarWhite,
+                                    selectedLeadingIconColor = SolarWhite
+                                )
                             )
-                            OutlinedTextField(
-                                value = hoursText,
-                                onValueChange = { hoursText = it },
-                                label = { Text("ساعات/يوم") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier.weight(1f).testTag("calc_hours_input")
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                val w = powerWattsText.toDoubleOrNull() ?: 0.0
-                                val q = quantityText.toIntOrNull() ?: 0
-                                val h = hoursText.toDoubleOrNull() ?: 0.0
-                                if (deviceName.isNotBlank() && w > 0 && q > 0 && h > 0) {
-                                    clientViewModel.addAppliance(deviceName, w, q, h)
-                                    deviceName = ""
-                                    powerWattsText = ""
-                                    quantityText = "1"
-                                    hoursText = ""
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("calc_add_appliance_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("إضافة الجهاز للحسبة")
                         }
                     }
                 }
 
-                // Appliances List
-                if (appliances.isNotEmpty()) {
+                if (calculatorMode == CalculatorInputMode.APPLIANCES_BATCH) {
+                    // Batch Appliances Editor Card
                     SolarCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("قائمة الأحمال المضافة (${appliances.size})", style = MaterialTheme.typography.titleMedium)
-                            appliances.forEach { app ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("قائمة الأجهزة الكهربائية", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "المحتسبة: ${appliances.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SolarGreenDark,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            Text(
+                                text = "أضف أو عدّل جميع الأجهزة معاً وسيتحدث الحساب الهندسي مباشرة تلقائياً:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SolarTextSecondary
+                            )
+
+                            // Quick helper presets to add a preset appliance row directly
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(
+                                    Triple("ثلاجة", "180", "12"),
+                                    Triple("مكيف انفرتر", "1200", "6"),
+                                    Triple("إنارة LED", "15", "8"),
+                                    Triple("تلفاز", "120", "5"),
+                                    Triple("غسالة", "500", "2")
+                                ).forEach { (name, watts, hrs) ->
+                                    AssistChip(
+                                        onClick = { clientViewModel.addPresetApplianceRow(name, watts, hrs) },
+                                        label = { Text("+ $name", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+
+                            batchDrafts.forEachIndexed { index, row ->
+                                val matchingComputed = appliances.firstOrNull { it.id == row.id }
+                                Surface(
+                                    color = SolarBackground,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${app.name} (×${app.quantity})",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = SolarTextPrimary
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "جهاز ${index + 1}" + if (matchingComputed != null) {
+                                                    " • ${"%.2f".format(matchingComputed.dailyWattHours / 1000.0)} kWh/يوم"
+                                                } else {
+                                                    ""
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (matchingComputed != null) SolarGreenDark else SolarTextSecondary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            IconButton(
+                                                onClick = { clientViewModel.removeBatchRow(row.id) },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .testTag("calc_remove_row_$index")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "حذف الصف",
+                                                    tint = SolarRedError,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+
+                                        OutlinedTextField(
+                                            value = row.name,
+                                            onValueChange = { clientViewModel.updateBatchRow(row.id, name = it) },
+                                            label = { Text("اسم الجهاز الكهربائي") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag(if (index == 0) "calc_device_name_input" else "calc_device_name_input_$index")
                                         )
-                                        Text(
-                                            text = "${app.powerWatts.toInt()} واط × ${app.dailyHours} ساعة = ${"%.2f".format(app.dailyWattHours / 1000.0)} kWh/يوم",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SolarTextSecondary
-                                        )
-                                    }
-                                    IconButton(onClick = { clientViewModel.removeAppliance(app.id) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "حذف الجهاز", tint = SolarRedError)
+
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = row.wattsText,
+                                                onValueChange = { clientViewModel.updateBatchRow(row.id, wattsText = it) },
+                                                label = { Text("القدرة (واط)") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag(if (index == 0) "calc_watts_input" else "calc_watts_input_$index")
+                                            )
+                                            OutlinedTextField(
+                                                value = row.quantityText,
+                                                onValueChange = { clientViewModel.updateBatchRow(row.id, quantityText = it) },
+                                                label = { Text("العدد") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(0.7f)
+                                                    .testTag(if (index == 0) "calc_qty_input" else "calc_qty_input_$index")
+                                            )
+                                            OutlinedTextField(
+                                                value = row.hoursText,
+                                                onValueChange = { clientViewModel.updateBatchRow(row.id, hoursText = it) },
+                                                label = { Text("ساعات/يوم") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag(if (index == 0) "calc_hours_input" else "calc_hours_input_$index")
+                                            )
+                                        }
                                     }
                                 }
-                                HorizontalDivider(color = SolarBorderLight)
                             }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = { clientViewModel.addBatchRow() },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("calc_add_appliance_button"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("إضافة جهاز آخر")
+                                }
+                                if (batchDrafts.size > 1 || batchDrafts.any { it.name.isNotBlank() || it.wattsText.isNotBlank() || it.hoursText.isNotBlank() }) {
+                                    TextButton(
+                                        onClick = { clientViewModel.clearAllBatchRows() },
+                                        modifier = Modifier.testTag("calc_clear_rows_button")
+                                    ) {
+                                        Text("مسح الكل", color = SolarRedError)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Direct Total Consumption Mode
+                    SolarCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("حساب مباشر من إجمالي الاستهلاك", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "أدخل استهلاكك الكهربائي الكلي مباشرة ليقوم النظام بحساب الألواح والبطاريات والانفرتر تلقائياً دون الحاجة لإدخال كل جهاز.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SolarTextSecondary
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !directInputIsMonthly,
+                                    onClick = { clientViewModel.updateDirectConsumption(isMonthly = false) },
+                                    label = { Text("استهلاك يومي (kWh)") },
+                                    modifier = Modifier.testTag("calc_direct_daily_chip"),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SolarGreenPrimary,
+                                        selectedLabelColor = SolarWhite
+                                    )
+                                )
+                                FilterChip(
+                                    selected = directInputIsMonthly,
+                                    onClick = { clientViewModel.updateDirectConsumption(isMonthly = true) },
+                                    label = { Text("استهلاك شهري (kWh)") },
+                                    modifier = Modifier.testTag("calc_direct_monthly_chip"),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SolarGreenPrimary,
+                                        selectedLabelColor = SolarWhite
+                                    )
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = directConsumptionText,
+                                onValueChange = { clientViewModel.updateDirectConsumption(consumptionText = it) },
+                                label = {
+                                    Text(if (directInputIsMonthly) "إجمالي الاستهلاك الشهري (kWh)" else "إجمالي الاستهلاك اليومي (kWh)")
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("calc_direct_kwh_input")
+                            )
+
+                            val parsedConsumption = YemenLocaleUtils.normalizeDigits(directConsumptionText).trim().toDoubleOrNull() ?: 0.0
+                            if (directInputIsMonthly && parsedConsumption > 0.0) {
+                                Text(
+                                    text = "يعادل ${"%.2f".format(parsedConsumption / 30.0)} كيلوواط/ساعة يومياً",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SolarGreenDark,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = directPeakLoadWattsText,
+                                onValueChange = { clientViewModel.updateDirectConsumption(peakLoadWattsText = it) },
+                                label = { Text("أقصى حمل لحظي (واط - اختياري)") },
+                                supportingText = { Text("إذا تُرك فارغاً يتم تقديره تلقائياً من الاستهلاك الكلي.") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("calc_direct_peak_watts_input")
+                            )
                         }
                     }
                 }
@@ -398,6 +555,13 @@ fun SolarCalculatorScreen(
                         Text("النتائج الهندسية التقديرية", style = MaterialTheme.typography.titleMedium)
 
                         CalcMetricRow("إجمالي الأحمال اللحظية", "${result.totalLoadWatts.toInt()} واط")
+                        if (result.peakLoadEstimated && result.totalLoadWatts > 0.0) {
+                            Text(
+                                text = "* تم تقدير الحمل اللحظي تلقائياً من إجمالي الاستهلاك المُدخل.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarTextSecondary
+                            )
+                        }
                         CalcMetricRow("الاستهلاك اليومي", "${"%.2f".format(result.dailyConsumptionKwh)} كيلوواط/ساعة")
                         CalcMetricRow("قدرة المنظومة الشمسية المقترحة", "${"%.2f".format(result.recommendedSystemKwp)} kWp")
                         CalcMetricRow("عدد الألواح الشمسية", "${result.panelCount} لوح (قدرة اللوح ${result.panelWattage}W)")
@@ -435,7 +599,10 @@ fun SolarCalculatorScreen(
 
                         OutlinedTextField(
                             value = designTitle,
-                            onValueChange = { designTitle = it },
+                            onValueChange = {
+                                designTitle = it
+                                clientViewModel.clearSaveDesignState()
+                            },
                             label = { Text("اسم التصميم للحفظ") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("calc_design_title_input")
@@ -522,6 +689,12 @@ fun SolarCalculatorScreen(
                             }
                         }
 
+                        when (val delState = deleteDesignState) {
+                            is NetworkResult.Success -> InlineResultBanner(delState.message, isSuccess = true)
+                            is NetworkResult.Error -> InlineResultBanner(delState.arabicMessage, isSuccess = false)
+                            else -> Unit
+                        }
+
                         if (!session.isAuthenticated) {
                             Text(
                                 text = "سجّل الدخول لحفظ تصاميمك على الخادم واستعراض التصاميم السابقة.",
@@ -584,14 +757,30 @@ fun SolarCalculatorScreen(
                                                             text = saved.title,
                                                             style = MaterialTheme.typography.titleSmall,
                                                             color = SolarTextPrimary,
-                                                            fontWeight = FontWeight.Bold
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.weight(1f)
                                                         )
-                                                        Text(
-                                                            text = "${"%.2f".format(saved.systemKwp)} kWp",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            color = SolarGreenDark,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Text(
+                                                                text = "${"%.2f".format(saved.systemKwp)} kWp",
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = SolarGreenDark,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            IconButton(
+                                                                onClick = { pendingDeleteDesign = saved },
+                                                                modifier = Modifier
+                                                                    .size(36.dp)
+                                                                    .testTag("calc_delete_design_${saved.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Default.Delete,
+                                                                    contentDescription = "حذف التصميم",
+                                                                    tint = SolarRedError,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                     Text(
                                                         text = "الاستهلاك: ${"%.2f".format(saved.dailyKwh)} kWh/يوم • ${saved.panelCount} لوح • ${saved.batteryCount} بطارية • انفرتر ${saved.inverterWatts}W",
@@ -661,6 +850,30 @@ fun SolarCalculatorScreen(
             dismissButton = {
                 TextButton(onClick = { inspectedDesign = null }) {
                     Text("إغلاق")
+                }
+            }
+        )
+    }
+
+    pendingDeleteDesign?.let { designToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteDesign = null },
+            title = { Text("حذف التصميم المحفوظ") },
+            text = { Text("هل أنت متأكد من رغبتك في حذف التصميم \"${designToDelete.title}\"؟") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        clientViewModel.deleteSavedSolarDesign(designToDelete.id)
+                        pendingDeleteDesign = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError)
+                ) {
+                    Text("حذف")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteDesign = null }) {
+                    Text("إلغاء")
                 }
             }
         )

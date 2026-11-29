@@ -1,5 +1,6 @@
 package com.smartsolar.app.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,7 @@ import com.smartsolar.app.data.repository.ServicesRepository
 import com.smartsolar.app.domain.calculator.SolarSystemCalculator
 import com.smartsolar.app.domain.model.ApplianceLoad
 import com.smartsolar.app.domain.model.AppNotification
+import com.smartsolar.app.domain.model.CalculatorInputMode
 import com.smartsolar.app.domain.model.CartItem
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.EngineerProfile
@@ -31,6 +33,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class BatchApplianceDraft(
+    val id: String,
+    val name: String = "",
+    val wattsText: String = "",
+    val quantityText: String = "1",
+    val hoursText: String = ""
+)
 
 class ClientViewModel(
     private val sessionPreferences: SessionPreferencesManager,
@@ -68,10 +78,31 @@ class ClientViewModel(
     private val _ordersState = MutableStateFlow<NetworkResult<List<Order>>>(NetworkResult.Loading)
     val ordersState: StateFlow<NetworkResult<List<Order>>> = _ordersState.asStateFlow()
 
+    private val _orderActionState = MutableStateFlow<NetworkResult<Unit>?>(null)
+    val orderActionState: StateFlow<NetworkResult<Unit>?> = _orderActionState.asStateFlow()
+
     private val _serviceTasksState = MutableStateFlow<NetworkResult<List<ServiceTask>>>(NetworkResult.Loading)
     val serviceTasksState: StateFlow<NetworkResult<List<ServiceTask>>> = _serviceTasksState.asStateFlow()
 
+    private val _serviceTaskActionState = MutableStateFlow<NetworkResult<Unit>?>(null)
+    val serviceTaskActionState: StateFlow<NetworkResult<Unit>?> = _serviceTaskActionState.asStateFlow()
+
     // Solar Calculator
+    private val _calculatorMode = MutableStateFlow(CalculatorInputMode.APPLIANCES_BATCH)
+    val calculatorMode: StateFlow<CalculatorInputMode> = _calculatorMode.asStateFlow()
+
+    private val _batchDrafts = MutableStateFlow(listOf(BatchApplianceDraft(id = "row_0")))
+    val batchDrafts: StateFlow<List<BatchApplianceDraft>> = _batchDrafts.asStateFlow()
+
+    private val _directConsumptionText = MutableStateFlow("")
+    val directConsumptionText: StateFlow<String> = _directConsumptionText.asStateFlow()
+
+    private val _directInputIsMonthly = MutableStateFlow(false)
+    val directInputIsMonthly: StateFlow<Boolean> = _directInputIsMonthly.asStateFlow()
+
+    private val _directPeakLoadWattsText = MutableStateFlow("")
+    val directPeakLoadWattsText: StateFlow<String> = _directPeakLoadWattsText.asStateFlow()
+
     private val _appliances = MutableStateFlow<List<ApplianceLoad>>(emptyList())
     val appliances: StateFlow<List<ApplianceLoad>> = _appliances.asStateFlow()
 
@@ -86,6 +117,11 @@ class ClientViewModel(
 
     private val _savedDesignsState = MutableStateFlow<NetworkResult<List<SavedSolarDesign>>?>(null)
     val savedDesignsState: StateFlow<NetworkResult<List<SavedSolarDesign>>?> = _savedDesignsState.asStateFlow()
+
+    private val _deleteDesignState = MutableStateFlow<NetworkResult<Unit>?>(null)
+    val deleteDesignState: StateFlow<NetworkResult<Unit>?> = _deleteDesignState.asStateFlow()
+
+    private var batchRowSequence = 1
 
     // Pre-filled system details when navigating from calculator to installation request
     private val _draftInstallationSystemDetails = MutableStateFlow("")
@@ -302,37 +338,309 @@ class ClientViewModel(
         }
     }
 
+    fun updateClientOrder(
+        order: Order,
+        shippingAddress: String,
+        phone: String,
+        notes: String
+    ) {
+        if (shippingAddress.trim().length < 4) {
+            _orderActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال عنوان التوصيل بالكامل."
+            )
+            return
+        }
+        if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
+            _orderActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال رقم هاتف يمني صحيح للتواصل (مثال: 777123456)."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _orderActionState.value = NetworkResult.Loading
+            when (val res = catalogRepository.updateOrder(order.id, shippingAddress, YemenLocaleUtils.cleanPhone(phone), notes, order.items)) {
+                is NetworkResult.Success -> {
+                    loadOrders()
+                    _orderActionState.value = NetworkResult.Success(Unit, res.message)
+                }
+                is NetworkResult.Error -> _orderActionState.value = res
+                NetworkResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun deleteClientOrder(orderId: Long) {
+        viewModelScope.launch {
+            _orderActionState.value = NetworkResult.Loading
+            val res = catalogRepository.deleteOrder(orderId)
+            if (res is NetworkResult.Success) {
+                loadOrders()
+            }
+            _orderActionState.value = res
+        }
+    }
+
+    fun clearOrderActionState() {
+        _orderActionState.value = null
+    }
+
+    fun updateServiceTask(
+        task: ServiceTask,
+        location: String,
+        systemDetails: String,
+        issueType: String,
+        description: String,
+        requestedDate: String,
+        newImageUri: Uri?
+    ) {
+        if (location.trim().length < 3 || systemDetails.trim().length < 3) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى استكمال الموقع وتفاصيل المنظومة."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _serviceTaskActionState.value = NetworkResult.Loading
+            val res = if (task.serviceType == ServiceType.INSTALLATION) {
+                servicesRepository.updateInstallationRequest(
+                    id = task.id,
+                    location = location,
+                    systemDetails = systemDetails,
+                    description = description,
+                    requestedDate = requestedDate,
+                    siteImageUri = newImageUri
+                )
+            } else {
+                servicesRepository.updateMaintenanceRequest(
+                    id = task.id,
+                    systemDetails = systemDetails,
+                    issueType = issueType,
+                    faultDetails = description,
+                    location = location,
+                    requestedDate = requestedDate,
+                    faultImageUri = newImageUri
+                )
+            }
+            when (res) {
+                is NetworkResult.Success -> {
+                    loadClientServiceRequests()
+                    _serviceTaskActionState.value = NetworkResult.Success(Unit, res.message)
+                }
+                is NetworkResult.Error -> _serviceTaskActionState.value = res
+                NetworkResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun deleteServiceTask(task: ServiceTask) {
+        viewModelScope.launch {
+            _serviceTaskActionState.value = NetworkResult.Loading
+            val res = if (task.serviceType == ServiceType.INSTALLATION) {
+                servicesRepository.deleteInstallationRequest(task.id)
+            } else {
+                servicesRepository.deleteMaintenanceRequest(task.id)
+            }
+            if (res is NetworkResult.Success) {
+                loadClientServiceRequests()
+            }
+            _serviceTaskActionState.value = res
+        }
+    }
+
+    fun clearServiceTaskActionState() {
+        _serviceTaskActionState.value = null
+    }
+
     // Solar Calculator Actions
+    fun setCalculatorMode(mode: CalculatorInputMode) {
+        if (_calculatorMode.value == mode) return
+        _calculatorMode.value = mode
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    fun addBatchRow(
+        name: String = "",
+        wattsText: String = "",
+        quantityText: String = "1",
+        hoursText: String = ""
+    ) {
+        val next = _batchDrafts.value + BatchApplianceDraft(
+            id = "row_${batchRowSequence++}",
+            name = name,
+            wattsText = wattsText,
+            quantityText = quantityText,
+            hoursText = hoursText
+        )
+        _batchDrafts.value = next
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    fun addPresetApplianceRow(name: String, watts: String, hours: String) {
+        val current = _batchDrafts.value.toMutableList()
+        val emptyIdx = current.indexOfFirst {
+            it.name.isBlank() && it.wattsText.isBlank() && it.hoursText.isBlank()
+        }
+        if (emptyIdx >= 0) {
+            current[emptyIdx] = current[emptyIdx].copy(
+                name = name,
+                wattsText = watts,
+                quantityText = current[emptyIdx].quantityText.ifBlank { "1" },
+                hoursText = hours
+            )
+            _batchDrafts.value = current
+        } else {
+            _batchDrafts.value = current + BatchApplianceDraft(
+                id = "row_${batchRowSequence++}",
+                name = name,
+                wattsText = watts,
+                quantityText = "1",
+                hoursText = hours
+            )
+        }
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    fun updateBatchRow(
+        rowId: String,
+        name: String? = null,
+        wattsText: String? = null,
+        quantityText: String? = null,
+        hoursText: String? = null
+    ) {
+        _batchDrafts.value = _batchDrafts.value.map { row ->
+            if (row.id == rowId) {
+                row.copy(
+                    name = name ?: row.name,
+                    wattsText = wattsText ?: row.wattsText,
+                    quantityText = quantityText ?: row.quantityText,
+                    hoursText = hoursText ?: row.hoursText
+                )
+            } else {
+                row
+            }
+        }
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    fun removeBatchRow(rowId: String) {
+        val filtered = _batchDrafts.value.filterNot { it.id == rowId }
+        _batchDrafts.value = if (filtered.isEmpty()) {
+            listOf(BatchApplianceDraft(id = "row_${batchRowSequence++}"))
+        } else {
+            filtered
+        }
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    fun clearAllBatchRows() {
+        _batchDrafts.value = listOf(BatchApplianceDraft(id = "row_${batchRowSequence++}"))
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    fun updateDirectConsumption(
+        consumptionText: String = _directConsumptionText.value,
+        isMonthly: Boolean = _directInputIsMonthly.value,
+        peakLoadWattsText: String = _directPeakLoadWattsText.value
+    ) {
+        _directConsumptionText.value = consumptionText
+        _directInputIsMonthly.value = isMonthly
+        _directPeakLoadWattsText.value = peakLoadWattsText
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
     fun addAppliance(name: String, watts: Double, quantity: Int, hours: Double) {
         if (name.isBlank() || watts <= 0 || quantity <= 0 || hours <= 0) return
-        val newList = _appliances.value + ApplianceLoad(
-            id = "${System.currentTimeMillis()}_${_appliances.value.size}",
-            name = name.trim(),
-            powerWatts = watts,
-            quantity = quantity,
-            dailyHours = hours.coerceAtMost(24.0)
-        )
-        _appliances.value = newList
-        _designResult.value = SolarSystemCalculator.calculate(newList, _assumptions.value)
+        val wStr = if (watts % 1.0 == 0.0) watts.toInt().toString() else watts.toString()
+        val hStr = if (hours % 1.0 == 0.0) hours.toInt().toString() else hours.toString()
+        val current = _batchDrafts.value.toMutableList()
+        val matchingBlankIdx = current.indexOfFirst {
+            it.name.trim() == name.trim() &&
+                YemenLocaleUtils.normalizeDigits(it.wattsText).toDoubleOrNull() == watts &&
+                YemenLocaleUtils.normalizeDigits(it.hoursText).toDoubleOrNull() == hours
+        }
+        if (matchingBlankIdx >= 0) {
+            // Already entered live in the row (e.g., user typed into row 0 and tapped add button); append a fresh empty row.
+            _batchDrafts.value = current + BatchApplianceDraft(id = "row_${batchRowSequence++}")
+        } else {
+            val emptyIdx = current.indexOfFirst {
+                it.name.isBlank() && it.wattsText.isBlank() && it.hoursText.isBlank()
+            }
+            val newDraft = BatchApplianceDraft(
+                id = "row_${batchRowSequence++}",
+                name = name.trim(),
+                wattsText = wStr,
+                quantityText = quantity.toString(),
+                hoursText = hStr
+            )
+            if (emptyIdx >= 0) {
+                current[emptyIdx] = newDraft
+                _batchDrafts.value = current
+            } else {
+                _batchDrafts.value = current + newDraft
+            }
+        }
+        _saveDesignState.value = null
+        recalculateDesign()
     }
 
     fun removeAppliance(id: String) {
-        val newList = _appliances.value.filterNot { it.id == id }
-        _appliances.value = newList
-        _designResult.value = SolarSystemCalculator.calculate(newList, _assumptions.value)
+        removeBatchRow(id)
     }
 
     fun updateAssumptions(updated: SolarAssumptions) {
         _assumptions.value = updated
-        _designResult.value = SolarSystemCalculator.calculate(_appliances.value, updated)
+        _saveDesignState.value = null
+        recalculateDesign()
+    }
+
+    private fun recalculateDesign() {
+        val currentAssumptions = _assumptions.value
+        val validList = _batchDrafts.value.mapIndexedNotNull { index, row ->
+            val watts = YemenLocaleUtils.normalizeDigits(row.wattsText).trim().toDoubleOrNull() ?: 0.0
+            val qty = YemenLocaleUtils.normalizeDigits(row.quantityText).trim().toIntOrNull() ?: 0
+            val hrs = YemenLocaleUtils.normalizeDigits(row.hoursText).trim().toDoubleOrNull() ?: 0.0
+            if (watts > 0.0 && qty > 0 && hrs > 0.0) {
+                ApplianceLoad(
+                    id = row.id,
+                    name = row.name.trim().ifBlank { "جهاز ${index + 1}" },
+                    powerWatts = watts,
+                    quantity = qty,
+                    dailyHours = hrs.coerceAtMost(24.0)
+                )
+            } else {
+                null
+            }
+        }
+        _appliances.value = validList
+
+        _designResult.value = when (_calculatorMode.value) {
+            CalculatorInputMode.APPLIANCES_BATCH -> SolarSystemCalculator.calculate(validList, currentAssumptions)
+            CalculatorInputMode.DIRECT_TOTAL_CONSUMPTION -> {
+                val rawConsumption = YemenLocaleUtils.normalizeDigits(_directConsumptionText.value).trim().toDoubleOrNull() ?: 0.0
+                val dailyKwh = if (_directInputIsMonthly.value) rawConsumption / 30.0 else rawConsumption
+                val peakWatts = YemenLocaleUtils.normalizeDigits(_directPeakLoadWattsText.value).trim().toDoubleOrNull()
+                SolarSystemCalculator.calculateFromTotalConsumption(dailyKwh, peakWatts, currentAssumptions)
+            }
+        }
     }
 
     fun saveSolarDesign(title: String) {
+        recalculateDesign()
         val result = _designResult.value
         if (result.dailyConsumptionKwh <= 0.0) {
             _saveDesignState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
-                "يرجى إضافة جهاز كهربائي واحد على الأقل لحساب وحفظ التصميم."
+                "يرجى إدخال الأحمال أو إجمالي الاستهلاك أولاً لحساب وحفظ التصميم."
             )
             return
         }
@@ -355,6 +663,21 @@ class ClientViewModel(
             _savedDesignsState.value = NetworkResult.Loading
             _savedDesignsState.value = servicesRepository.fetchSavedSolarDesigns()
         }
+    }
+
+    fun deleteSavedSolarDesign(designId: Long) {
+        viewModelScope.launch {
+            _deleteDesignState.value = NetworkResult.Loading
+            val res = servicesRepository.deleteSolarDesign(designId)
+            _deleteDesignState.value = res
+            if (res is NetworkResult.Success) {
+                loadSavedSolarDesigns()
+            }
+        }
+    }
+
+    fun clearDeleteDesignState() {
+        _deleteDesignState.value = null
     }
 
     fun prepareInstallationFromCalculator() {
@@ -409,7 +732,8 @@ class ClientViewModel(
         location: String,
         systemDetails: String,
         description: String,
-        requestedDate: String
+        requestedDate: String,
+        siteImageUri: Uri? = null
     ) {
         if (location.trim().length < 3 || systemDetails.trim().length < 3) {
             _installationSubmitState.value = NetworkResult.Error(
@@ -425,7 +749,8 @@ class ClientViewModel(
                 systemDetails = systemDetails,
                 description = description,
                 requestedDate = requestedDate,
-                engineerId = _selectedEngineerForRequest.value?.id
+                engineerId = _selectedEngineerForRequest.value?.id,
+                siteImageUri = siteImageUri
             )
             if (res is NetworkResult.Success) {
                 loadClientServiceRequests()
@@ -443,7 +768,8 @@ class ClientViewModel(
         issueType: String,
         faultDetails: String,
         location: String,
-        requestedDate: String
+        requestedDate: String,
+        faultImageUri: Uri? = null
     ) {
         if (systemDetails.trim().length < 3 || faultDetails.trim().length < 5 || location.trim().length < 3) {
             _maintenanceSubmitState.value = NetworkResult.Error(
@@ -460,7 +786,8 @@ class ClientViewModel(
                 faultDetails = faultDetails,
                 location = location,
                 requestedDate = requestedDate,
-                engineerId = _selectedEngineerForRequest.value?.id
+                engineerId = _selectedEngineerForRequest.value?.id,
+                faultImageUri = faultImageUri
             )
             if (res is NetworkResult.Success) {
                 loadClientServiceRequests()
