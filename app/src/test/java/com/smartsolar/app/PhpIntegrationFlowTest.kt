@@ -422,7 +422,7 @@ class PhpIntegrationFlowTest {
         assertTrue(fetchedDesigns is NetworkResult.Success)
         assertEquals(1, (fetchedDesigns as NetworkResult.Success).data.size)
 
-        // 5. ratings.php POST uses request_id, and GET maps unsupported cleanly
+        // 5. ratings.php POST uses request_id, and ratings list comes from engineers.php (zero GET ratings.php calls)
         val rateRes = container.servicesRepository.submitEngineerRating(
             engineerId = 10L,
             serviceId = createdTask.id,
@@ -433,8 +433,14 @@ class PhpIntegrationFlowTest {
         assertTrue(rateRes is NetworkResult.Success)
 
         val getRatings = container.servicesRepository.fetchEngineerRatings(10L)
-        assertTrue(getRatings is NetworkResult.Error)
-        assertEquals(NetworkErrorType.ENDPOINT_UNSUPPORTED, (getRatings as NetworkResult.Error).type)
+        assertTrue("Expected embedded ratings from engineers.php, got $getRatings", getRatings is NetworkResult.Success)
+        val ratingsList = (getRatings as NetworkResult.Success).data
+        assertEquals(1, ratingsList.size)
+        assertEquals("عمل ممتاز", ratingsList.first().comment)
+        assertTrue(
+            "Expected zero GET requests to ratings.php",
+            recordedRequests.none { it.startsWith("GET ") && it.contains("ratings.php") }
+        )
     }
 
     @Test
@@ -872,13 +878,26 @@ class PhpIntegrationFlowTest {
 
     private fun handleEngineers(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
         return if (method == "GET") {
+            val ratingsArr = JSONArray().put(
+                JSONObject()
+                    .put("id", 1)
+                    .put("engineer_id", 10)
+                    .put("client_name", "صالح اليماني")
+                    .put("request_id", 77)
+                    .put("service_type", "installation")
+                    .put("stars", 5)
+                    .put("comment", "عمل ممتاز")
+            )
             val arr = JSONArray().put(
                 JSONObject()
                     .put("id", "10")
                     .put("user_id", "101")
                     .put("name", "م. عادل")
                     .put("email", "adel@solar.test")
+                    .put("rating_avg", 5.0)
+                    .put("rating_count", 1)
                     .put("status", engineerAvailabilityOnServer)
+                    .put("ratings", ratingsArr)
             )
             Triple(200, JSONObject().put("ok", true).put("data", arr), null)
         } else {

@@ -34,7 +34,8 @@ data class EngineerProfile(
     val certificateImages: List<String> = emptyList(),
     val averageRating: Double = 0.0,
     val ratingsCount: Int = 0,
-    val availability: EngineerAvailability = EngineerAvailability.AVAILABLE
+    val availability: EngineerAvailability = EngineerAvailability.AVAILABLE,
+    val ratings: List<EngineerRating> = emptyList()
 )
 
 data class EngineerRating(

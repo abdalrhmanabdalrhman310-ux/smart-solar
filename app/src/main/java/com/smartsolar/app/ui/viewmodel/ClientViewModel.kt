@@ -741,9 +741,13 @@ class ClientViewModel(
 
     fun inspectEngineer(engineer: EngineerProfile) {
         _inspectedEngineer.value = engineer
-        viewModelScope.launch {
-            _engineerRatingsState.value = NetworkResult.Loading
-            _engineerRatingsState.value = servicesRepository.fetchEngineerRatings(engineer.id)
+        if (engineer.ratings.isNotEmpty()) {
+            _engineerRatingsState.value = NetworkResult.Success(engineer.ratings)
+        } else {
+            viewModelScope.launch {
+                _engineerRatingsState.value = NetworkResult.Loading
+                _engineerRatingsState.value = servicesRepository.fetchEngineerRatings(engineer.id)
+            }
         }
     }
 
@@ -930,6 +934,18 @@ class ClientViewModel(
                 val current = (_notificationsState.value as? NetworkResult.Success)?.data ?: return@launch
                 _notificationsState.value = NetworkResult.Success(
                     current.map { if (it.id == notificationId) it.copy(isRead = true) else it }
+                )
+            }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        viewModelScope.launch {
+            val res = servicesRepository.markAllNotificationsRead()
+            if (res is NetworkResult.Success) {
+                val current = (_notificationsState.value as? NetworkResult.Success)?.data ?: return@launch
+                _notificationsState.value = NetworkResult.Success(
+                    current.map { it.copy(isRead = true) }
                 )
             }
         }

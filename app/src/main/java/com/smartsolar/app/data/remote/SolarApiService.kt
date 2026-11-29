@@ -121,7 +121,7 @@ interface SolarApiService {
     suspend fun logout(
         @Body request: GenericActionRequestDto = GenericActionRequestDto(PhpEndpointContract.ACTION_LOGOUT),
         @Query("action") actionQuery: String = PhpEndpointContract.ACTION_LOGOUT
-    ): ApiBaseResponse<Unit>
+    ): ApiBaseResponse<Any>
 
     // 3. products.php
     @GET(PhpEndpointContract.FILE_PRODUCTS)
@@ -149,7 +149,7 @@ interface SolarApiService {
     suspend fun deleteVendorProduct(
         @Body request: GenericActionRequestDto,
         @Query("action") actionQuery: String = "delete"
-    ): ApiBaseResponse<Unit>
+    ): ApiBaseResponse<Any>
 
     // 4. orders.php
     @GET(PhpEndpointContract.FILE_ORDERS)
@@ -173,7 +173,7 @@ interface SolarApiService {
     suspend fun deleteOrder(
         @Body request: GenericActionRequestDto,
         @Query("action") actionQuery: String = "delete"
-    ): ApiBaseResponse<Unit>
+    ): ApiBaseResponse<Any>
 
     @POST(PhpEndpointContract.FILE_ORDERS)
     suspend fun updateOrderStatus(
@@ -195,7 +195,7 @@ interface SolarApiService {
     suspend fun deleteSolarDesign(
         @Body request: GenericActionRequestDto,
         @Query("action") actionQuery: String = "delete"
-    ): ApiBaseResponse<Unit>
+    ): ApiBaseResponse<Any>
 
     // 6. engineers.php
     @GET(PhpEndpointContract.FILE_ENGINEERS)
@@ -268,7 +268,7 @@ interface SolarApiService {
     suspend fun deleteInstallation(
         @Body request: GenericActionRequestDto,
         @Query("action") actionQuery: String = "delete"
-    ): ApiBaseResponse<Unit>
+    ): ApiBaseResponse<Any>
 
     @POST(PhpEndpointContract.FILE_INSTALLATIONS)
     suspend fun updateInstallationTask(
@@ -329,7 +329,7 @@ interface SolarApiService {
     suspend fun deleteMaintenance(
         @Body request: GenericActionRequestDto,
         @Query("action") actionQuery: String = "delete"
-    ): ApiBaseResponse<Unit>
+    ): ApiBaseResponse<Any>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
     suspend fun updateMaintenanceTask(
@@ -337,12 +337,7 @@ interface SolarApiService {
         @Query("action") actionQuery: String = request.action
     ): ApiBaseResponse<ServiceTaskDto>
 
-    // 9. ratings.php
-    @GET(PhpEndpointContract.FILE_RATINGS)
-    suspend fun getEngineerRatings(
-        @Query("engineer_id") engineerId: Long
-    ): ApiBaseResponse<RatingsPayloadDto>
-
+    // 9. ratings.php (POST only; ratings list is embedded inside engineers.php)
     @POST(PhpEndpointContract.FILE_RATINGS)
     suspend fun submitRating(
         @Body request: SubmitRatingRequestDto,
@@ -356,6 +351,6 @@ interface SolarApiService {
     @POST(PhpEndpointContract.FILE_NOTIFICATIONS)
     suspend fun markNotificationRead(
         @Body request: MarkNotificationReadRequestDto,
-        @Query("action") actionQuery: String = "mark_read"
-    ): ApiBaseResponse<Unit>
+        @Query("action") actionQuery: String = request.action
+    ): ApiBaseResponse<Any>
 }

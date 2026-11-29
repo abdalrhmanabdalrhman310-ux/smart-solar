@@ -178,7 +178,9 @@ data class UpdateProfileRequestDto(
 data class ProductDto(
     val id: Long = 0L,
     @Json(name = "vendor_id") val vendorId: Long? = null,
+    @Json(name = "seller_id") val sellerId: Long? = null,
     @Json(name = "vendor_name") val vendorName: String? = null,
+    @Json(name = "seller_name") val sellerName: String? = null,
     @Json(name = "store_name") val storeName: String? = null,
     val name: String? = null,
     val title: String? = null,
@@ -212,12 +214,16 @@ data class OrderDto(
     val id: Long = 0L,
     @Json(name = "order_number") val orderNumber: String? = null,
     @Json(name = "client_id") val clientId: Long? = null,
+    @Json(name = "user_id") val userId: Long? = null,
     @Json(name = "client_name") val clientName: String? = null,
+    @Json(name = "customer_name") val customerName: String? = null,
     @Json(name = "client_phone") val clientPhone: String? = null,
+    @Json(name = "customer_phone") val customerPhone: String? = null,
     @Json(name = "shipping_address") val shippingAddress: String? = null,
     val address: String? = null,
     val notes: String? = null,
     @Json(name = "total_amount") val totalAmount: Double? = null,
+    @Json(name = "seller_total") val sellerTotal: Double? = null,
     val total: Double? = null,
     val status: String? = null,
     @Json(name = "created_at") val createdAt: String? = null,
@@ -271,13 +277,18 @@ data class EngineerDto(
     @Json(name = "avatar_url") val avatarUrl: String? = null,
     val avatar: String? = null,
     @Json(name = "portfolio_images") val portfolioImages: List<String>? = null,
+    @Json(name = "portfolio_image_urls") val portfolioImageUrls: List<String>? = null,
     val certificates: List<String>? = null,
     @Json(name = "certificate_images") val certificateImages: List<String>? = null,
+    @Json(name = "certificate_urls") val certificateUrls: List<String>? = null,
     @Json(name = "average_rating") val averageRating: Double? = null,
+    @Json(name = "rating_avg") val ratingAvg: Double? = null,
     val rating: Double? = null,
     @Json(name = "ratings_count") val ratingsCount: Int? = null,
+    @Json(name = "rating_count") val ratingCount: Int? = null,
     val availability: String? = null,
-    val status: String? = null
+    val status: String? = null,
+    val ratings: List<EngineerRatingDto>? = null
 )
 
 data class EngineersPayloadDto(
@@ -497,7 +508,7 @@ data class NotificationsPayloadDto(
 
 data class MarkNotificationReadRequestDto(
     val action: String = "mark_read",
-    val id: Long
+    val id: Long? = null
 )
 
 data class PlatformSettingsDto(

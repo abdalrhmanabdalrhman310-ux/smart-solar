@@ -933,7 +933,21 @@ fun NotificationsScreen(
     Scaffold(
         containerColor = SolarBackground,
         topBar = {
-            SmartSolarTopBar(title = "الإشعارات", onBackClick = onBackClick)
+            val hasUnread = (state as? NetworkResult.Success)?.data?.any { !it.isRead } == true
+            SmartSolarTopBar(
+                title = "الإشعارات",
+                onBackClick = onBackClick,
+                actions = {
+                    if (session.isAuthenticated && hasUnread) {
+                        TextButton(
+                            onClick = { clientViewModel.markAllNotificationsRead() },
+                            modifier = Modifier.testTag("notifications_mark_all_read")
+                        ) {
+                            Text("تحديد الكل كمقروء", color = SolarGreenPrimary)
+                        }
+                    }
+                }
+            )
         }
     ) { innerPadding ->
         if (!session.isAuthenticated) {

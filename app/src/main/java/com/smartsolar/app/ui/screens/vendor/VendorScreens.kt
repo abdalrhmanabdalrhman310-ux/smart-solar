@@ -605,7 +605,7 @@ fun VendorOrdersScreen(
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     Text(
-                        "الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
+                        "الإجمالي: ${YemenLocaleUtils.formatYer(order.effectiveSellerTotal)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
                     )
@@ -652,7 +652,7 @@ private fun VendorOrderCard(order: Order, onClick: () -> Unit) {
                 )
             }
             Text(
-                text = "الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
+                text = "الإجمالي: ${YemenLocaleUtils.formatYer(order.effectiveSellerTotal)}",
                 style = MaterialTheme.typography.titleSmall,
                 color = SolarGreenPrimary
             )

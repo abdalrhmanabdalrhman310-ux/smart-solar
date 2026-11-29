@@ -655,47 +655,11 @@ fun EngineerRatingsScreen(
             when (val state = ratingsState) {
                 NetworkResult.Loading -> LoadingStateView("جاري تحميل التقييمات...")
                 is NetworkResult.Error -> {
-                    if (state.type == NetworkErrorType.ENDPOINT_UNSUPPORTED) {
-                        SolarCard(modifier = Modifier.fillMaxWidth()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Surface(
-                                    color = SolarAmberSoft,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Icon(Icons.Default.Info, contentDescription = null, tint = SolarAmberAccent)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = state.arabicMessage,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = SolarTextPrimary
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "ملاحظة التوافق: يدعم ملف ratings.php الحالي استقبال التقييمات الجديدة (POST) ولا يدعم جلب قائمة التعليقات (GET ?engineer_id=) بعد. راجع ملف PHP_API_INTEGRATION.md لمعرفة التعديل الخفيف المقترح على الخادم.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SolarTextSecondary
-                                )
-                                OutlinedButton(
-                                    onClick = { engineerViewModel.loadEngineerRatings(targetEngineerId) },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("إعادة الفحص")
-                                }
-                            }
-                        }
-                    } else {
-                        ErrorStateView(
-                            error = state,
-                            onRetry = { engineerViewModel.loadEngineerRatings(targetEngineerId) },
-                            onOpenServerSettings = onOpenServerSettings
-                        )
-                    }
+                    ErrorStateView(
+                        error = state,
+                        onRetry = { engineerViewModel.loadEngineerRatings(targetEngineerId) },
+                        onOpenServerSettings = onOpenServerSettings
+                    )
                 }
                 is NetworkResult.Success -> {
                     val ratings = state.data

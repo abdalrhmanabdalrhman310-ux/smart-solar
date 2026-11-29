@@ -396,8 +396,8 @@ class CatalogRepository(
         val cat = ProductCategory.fromApi(category)
         return Product(
             id = id,
-            vendorId = vendorId ?: 0L,
-            vendorName = vendorName.orEmpty(),
+            vendorId = vendorId ?: sellerId ?: 0L,
+            vendorName = vendorName?.takeIf { it.isNotBlank() } ?: sellerName.orEmpty(),
             storeName = storeName.orEmpty(),
             name = name ?: title ?: "منتج طاقة شمسية",
             description = description.orEmpty(),
@@ -415,12 +415,13 @@ class CatalogRepository(
         return Order(
             id = id,
             orderNumber = orderNumber?.takeIf { it.isNotBlank() } ?: "#$id",
-            clientId = clientId ?: 0L,
-            clientName = clientName.orEmpty(),
-            clientPhone = clientPhone.orEmpty(),
+            clientId = clientId ?: userId ?: 0L,
+            clientName = clientName?.takeIf { it.isNotBlank() } ?: customerName.orEmpty(),
+            clientPhone = clientPhone?.takeIf { it.isNotBlank() } ?: customerPhone.orEmpty(),
             shippingAddress = shippingAddress ?: address.orEmpty(),
             notes = notes.orEmpty(),
             totalAmount = totalAmount ?: total ?: 0.0,
+            sellerTotal = sellerTotal,
             status = OrderStatus.fromApi(status),
             createdAt = createdAt.orEmpty(),
             items = items.orEmpty().map { item ->

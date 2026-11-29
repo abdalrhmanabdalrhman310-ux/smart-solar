@@ -221,7 +221,7 @@ class PhpApiParsingTest {
         assertEquals(450.75, item.price ?: 0.0, 0.001)
         assertEquals(12, item.stock)
         assertEquals(true, item.isFeatured)
-        val second = parsed.data.products?.getOrNull(1)
+        val second = parsed.data.products.getOrNull(1)
         assertEquals(false, second?.isFeatured)
     }
 
@@ -369,5 +369,60 @@ class PhpApiParsingTest {
         assertEquals(101L, task?.engineerUserId)
         assertEquals("مسطح خرساني", task?.roofType)
         assertEquals("uploads/site_31.jpg", task?.imageUrl)
+    }
+
+    @Test
+    fun `parses seller_id, customer fields, embedded engineer ratings, and ApiBaseResponse Any with scalar data`() {
+        val prodJson = """
+            {"ok":true,"data":{"products":[{"id":"7","seller_id":"99","seller_name":"أحمد التاجر","store_name":"طاقة المستقبل","name":"لوح 550W","price":"220000","stock":"10"}]}}
+        """.trimIndent()
+        val prodResp = moshi.adapter<ApiBaseResponse<ProductsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, ProductsPayloadDto::class.java)
+        ).fromJson(prodJson)
+        val prod = prodResp?.data?.products?.firstOrNull()
+        assertNotNull(prod)
+        assertEquals(99L, prod?.sellerId)
+        assertEquals("أحمد التاجر", prod?.sellerName)
+
+        val orderJson = """
+            {"ok":true,"data":{"orders":[{"id":"44","order_number":"ORD-44","user_id":"15","customer_name":"خالد علي","customer_phone":"777888999","total_amount":"300000","seller_total":"180000","status":"processing"}]}}
+        """.trimIndent()
+        val orderResp = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.OrdersPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.OrdersPayloadDto::class.java)
+        ).fromJson(orderJson)
+        val order = orderResp?.data?.orders?.firstOrNull()
+        assertNotNull(order)
+        assertEquals(15L, order?.userId)
+        assertEquals("خالد علي", order?.customerName)
+        assertEquals("777888999", order?.customerPhone)
+        assertEquals(180000.0, order?.sellerTotal ?: 0.0, 0.01)
+
+        val engJson = """
+            {"ok":true,"data":{"engineers":[{"id":"10","user_id":"101","name":"م. عادل","rating_avg":"4.8","rating_count":"2","portfolio_image_urls":["uploads/p1.jpg"],"certificate_urls":["uploads/c1.jpg"],"ratings":[{"id":"1","engineer_id":"10","client_name":"فهد","stars":"5","comment":"ممتاز"}]}]}}
+        """.trimIndent()
+        val engResp = moshi.adapter<ApiBaseResponse<EngineersPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, EngineersPayloadDto::class.java)
+        ).fromJson(engJson)
+        val eng = engResp?.data?.engineers?.firstOrNull()
+        assertNotNull(eng)
+        assertEquals(4.8, eng?.ratingAvg ?: 0.0, 0.01)
+        assertEquals(2, eng?.ratingCount)
+        assertEquals("uploads/p1.jpg", eng?.portfolioImageUrls?.firstOrNull())
+        assertEquals("uploads/c1.jpg", eng?.certificateUrls?.firstOrNull())
+        assertEquals("ممتاز", eng?.ratings?.firstOrNull()?.comment)
+
+        val anyAdapter = moshi.adapter<ApiBaseResponse<Any>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, Any::class.java)
+        )
+        listOf(
+            """{"ok":true,"data":true,"message":"تم"}""",
+            """{"ok":true,"data":[],"message":"تم"}""",
+            """{"ok":true,"data":{},"message":"تم"}""",
+            """{"ok":true,"data":null,"message":"تم"}"""
+        ).forEach { raw ->
+            val normalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/installations.php", raw)
+            val parsedAny = anyAdapter.fromJson(normalized)
+            assertTrue("Expected success for $raw", parsedAny?.isOperationSuccess() == true)
+        }
     }
 }

@@ -32,6 +32,8 @@ import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.SolarDesignResult
 import com.smartsolar.app.domain.model.TaskStatus
+import com.smartsolar.app.data.remote.EngineerRatingDto
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.MultipartBody
 import kotlin.math.roundToInt
 
@@ -40,6 +42,7 @@ class ServicesRepository(
     private val context: Context? = null
 ) {
     private val api get() = networkFactory.apiService
+    private val cachedEngineerRatings = ConcurrentHashMap<Long, List<EngineerRating>>()
 
     suspend fun testServerConnection(): NetworkResult<PlatformSettingsDto?> {
         // First try settings.php (JSON), fallback check _bootstrap.php reachability
@@ -99,6 +102,12 @@ class ServicesRepository(
                     )
                 } else {
                     val list = (resp.data?.engineers ?: resp.data?.items.orEmpty()).map { it.toDomain() }
+                    list.forEach { profile ->
+                        cachedEngineerRatings[profile.id] = profile.ratings
+                        if (profile.userId > 0L) {
+                            cachedEngineerRatings[profile.userId] = profile.ratings
+                        }
+                    }
                     NetworkResult.Success(list)
                 }
             }
@@ -983,65 +992,16 @@ class ServicesRepository(
     }
 
     suspend fun fetchEngineerRatings(engineerId: Long): NetworkResult<List<EngineerRating>> {
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_RATINGS) {
-            api.getEngineerRatings(engineerId)
-        }
-        return when (result) {
+        // PHP backend embeds ratings[] in engineers.php and supports POST-only on ratings.php
+        return when (val engineersRes = fetchEngineers(availabilityFilter = null)) {
             is NetworkResult.Success -> {
-                val resp = result.data
-                if (!resp.isOperationSuccess()) {
-                    val rawMsg = resp.resolvedMessage()
-                    if (isUnsupportedRatingsGetMessage(rawMsg)) {
-                        NetworkResult.Error(
-                            type = NetworkErrorType.ENDPOINT_UNSUPPORTED,
-                            arabicMessage = RATINGS_GET_UNSUPPORTED_MESSAGE,
-                            technicalDetail = rawMsg,
-                            phpEndpoint = PhpEndpointContract.FILE_RATINGS,
-                            needsPhpConfirmation = true
-                        )
-                    } else {
-                        NetworkResult.Error(
-                            type = NetworkErrorType.SERVER_ERROR,
-                            arabicMessage = rawMsg.ifBlank { "تعذر جلب التقييمات." },
-                            phpEndpoint = PhpEndpointContract.FILE_RATINGS
-                        )
-                    }
-                } else {
-                    val list = (resp.data?.ratings ?: resp.data?.items.orEmpty()).map { dto ->
-                        EngineerRating(
-                            id = dto.id,
-                            engineerId = dto.engineerId,
-                            clientId = dto.clientId ?: 0L,
-                            clientName = dto.clientName ?: "عميل",
-                            serviceId = dto.requestId ?: dto.serviceId ?: 0L,
-                            serviceType = dto.serviceType.orEmpty(),
-                            stars = dto.stars.coerceIn(1, 5),
-                            comment = dto.comment.orEmpty(),
-                            createdAt = dto.createdAt.orEmpty()
-                        )
-                    }
-                    NetworkResult.Success(list)
+                val matched = engineersRes.data.firstOrNull {
+                    it.id == engineerId || (it.userId > 0L && it.userId == engineerId)
                 }
+                val list = matched?.ratings ?: cachedEngineerRatings[engineerId].orEmpty()
+                NetworkResult.Success(list)
             }
-            is NetworkResult.Error -> {
-                val combined = "${result.arabicMessage} ${result.technicalDetail}"
-                if (
-                    result.type == NetworkErrorType.VALIDATION_ERROR ||
-                    result.type == NetworkErrorType.HTTP_NOT_FOUND ||
-                    result.type == NetworkErrorType.INVALID_SERVER_RESPONSE ||
-                    isUnsupportedRatingsGetMessage(combined)
-                ) {
-                    NetworkResult.Error(
-                        type = NetworkErrorType.ENDPOINT_UNSUPPORTED,
-                        arabicMessage = RATINGS_GET_UNSUPPORTED_MESSAGE,
-                        technicalDetail = result.technicalDetail.ifBlank { result.arabicMessage },
-                        phpEndpoint = PhpEndpointContract.FILE_RATINGS,
-                        needsPhpConfirmation = true
-                    )
-                } else {
-                    result
-                }
-            }
+            is NetworkResult.Error -> engineersRes
             NetworkResult.Loading -> NetworkResult.Loading
         }
     }
@@ -1134,10 +1094,56 @@ class ServicesRepository(
         }
     }
 
+    suspend fun markAllNotificationsRead(): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_NOTIFICATIONS) {
+            api.markNotificationRead(
+                request = MarkNotificationReadRequestDto(
+                    action = PhpEndpointContract.ACTION_MARK_ALL_READ,
+                    id = null
+                ),
+                actionQuery = PhpEndpointContract.ACTION_MARK_ALL_READ
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر تعليم الإشعارات كمقروءة." },
+                        phpEndpoint = PhpEndpointContract.FILE_NOTIFICATIONS
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم تحديد جميع الإشعارات كمقروءة." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    private fun EngineerRatingDto.toDomain(defaultEngineerId: Long = 0L): EngineerRating {
+        return EngineerRating(
+            id = id,
+            engineerId = engineerId.takeIf { it > 0L } ?: defaultEngineerId,
+            clientId = clientId ?: 0L,
+            clientName = clientName?.takeIf { it.isNotBlank() } ?: "عميل",
+            serviceId = requestId ?: serviceId ?: 0L,
+            serviceType = serviceType.orEmpty(),
+            stars = stars.coerceIn(1, 5),
+            comment = comment.orEmpty(),
+            createdAt = createdAt.orEmpty()
+        )
+    }
+
     private suspend fun EngineerDto.toDomain(): EngineerProfile {
-        val certUrls = (certificates ?: certificateImages).orEmpty()
+        val certUrls = (certificateUrls ?: certificates ?: certificateImages).orEmpty()
             .map { networkFactory.resolveAssetUrl(it) }
             .filter { it.isNotBlank() }
+        val portUrls = (portfolioImageUrls ?: portfolioImages).orEmpty()
+            .map { networkFactory.resolveAssetUrl(it) }
+            .filter { it.isNotBlank() }
+        val mappedRatings = ratings.orEmpty().map { it.toDomain(defaultEngineerId = id) }
+        val computedAverage = if (mappedRatings.isNotEmpty()) mappedRatings.map { it.stars }.average() else 0.0
         return EngineerProfile(
             id = id,
             userId = userId ?: id,
@@ -1152,11 +1158,12 @@ class ServicesRepository(
             bio = bio.orEmpty(),
             previousProjects = previousWorks?.takeIf { it.isNotBlank() } ?: previousProjects.orEmpty(),
             avatarUrl = networkFactory.resolveAssetUrl(avatarUrl ?: avatar),
-            portfolioImages = portfolioImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
+            portfolioImages = portUrls,
             certificateImages = certUrls,
-            averageRating = averageRating ?: rating ?: 0.0,
-            ratingsCount = ratingsCount ?: 0,
-            availability = EngineerAvailability.fromApi(status ?: availability)
+            averageRating = ratingAvg ?: averageRating ?: rating ?: computedAverage,
+            ratingsCount = ratingCount ?: ratingsCount ?: mappedRatings.size,
+            availability = EngineerAvailability.fromApi(status ?: availability),
+            ratings = mappedRatings
         )
     }
 
@@ -1209,20 +1216,5 @@ class ServicesRepository(
             normalized.contains("invalid action") ||
             normalized.contains("unknown action") ||
             normalized.contains("not allowed")
-    }
-
-    private fun isUnsupportedRatingsGetMessage(raw: String): Boolean {
-        val normalized = raw.trim().lowercase()
-        return normalized.contains("غير مدعوم") ||
-            normalized.contains("unsupported") ||
-            normalized.contains("not allowed") ||
-            normalized.contains("405") ||
-            normalized.contains("method") ||
-            normalized.contains("action")
-    }
-
-    companion object {
-        const val RATINGS_GET_UNSUPPORTED_MESSAGE =
-            "عرض قائمة التقييمات التفصيلية عبر GET ratings.php غير مدعوم حالياً في خادم PHP. يظهر المتوسط العام للتقييم في ملف المهندس عند توفره."
     }
 }
