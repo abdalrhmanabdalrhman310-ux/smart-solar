@@ -59,11 +59,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.smartsolar.app.data.remote.NetworkResult
+import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.Order
+import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
+import com.smartsolar.app.ui.components.CancellationStatusBanner
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.ErrorStateView
 import com.smartsolar.app.ui.components.InlineResultBanner
@@ -527,16 +530,38 @@ fun VendorProductFormScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VendorOrdersScreen(
     vendorViewModel: VendorViewModel,
     onOpenServerSettings: () -> Unit
 ) {
     val ordersState by vendorViewModel.ordersState.collectAsState()
+    val statusUpdateState by vendorViewModel.orderStatusUpdateState.collectAsState()
     var inspectedOrder by remember { mutableStateOf<Order?>(null) }
+
+    val vendorControllableStatuses = remember {
+        listOf(
+            OrderStatus.PENDING,
+            OrderStatus.CONFIRMED,
+            OrderStatus.PROCESSING,
+            OrderStatus.SHIPPED,
+            OrderStatus.DELIVERED,
+            OrderStatus.CANCELLED
+        )
+    }
 
     LaunchedEffect(Unit) {
         vendorViewModel.loadVendorOrders()
+    }
+
+    LaunchedEffect(statusUpdateState) {
+        if (statusUpdateState is NetworkResult.Success) {
+            val updated = (statusUpdateState as NetworkResult.Success<Order>).data
+            if (inspectedOrder?.id == updated.id) {
+                inspectedOrder = updated
+            }
+        }
     }
 
     Scaffold(
@@ -565,7 +590,13 @@ fun VendorOrdersScreen(
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(state.data, key = { it.id }) { order ->
-                                VendorOrderCard(order = order, onClick = { inspectedOrder = order })
+                                VendorOrderCard(
+                                    order = order,
+                                    onClick = {
+                                        vendorViewModel.clearOrderStatusUpdateState()
+                                        inspectedOrder = order
+                                    }
+                                )
                             }
                         }
                     }
@@ -575,12 +606,23 @@ fun VendorOrdersScreen(
     }
 
     inspectedOrder?.let { order ->
+        val isUpdatingStatus = statusUpdateState is NetworkResult.Loading
         AlertDialog(
-            onDismissRequest = { inspectedOrder = null },
+            onDismissRequest = {
+                vendorViewModel.clearOrderStatusUpdateState()
+                inspectedOrder = null
+            },
             title = { Text("تفاصيل الطلب ${order.orderNumber}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OrderStatusBadge(order.status)
+                    val orderDate = YemenLocaleUtils.formatServerDateTime(order.createdAt)
+                    if (orderDate.isNotBlank()) {
+                        Text("تاريخ الطلب: $orderDate", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                    }
                     if (order.clientName.isNotBlank()) {
                         Text("العميل: ${order.clientName}")
                     }
@@ -592,6 +634,15 @@ fun VendorOrdersScreen(
                     }
                     if (order.notes.isNotBlank()) {
                         Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                    }
+                    if (order.cancellationStatus != CancellationRequestStatus.NONE) {
+                        CancellationStatusBanner(
+                            status = order.cancellationStatus,
+                            reason = order.cancellationReason,
+                            adminNote = order.cancellationAdminNote,
+                            requestedAt = order.cancellationRequestedAt,
+                            decidedAt = order.cancellationDecidedAt
+                        )
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     order.items.forEach { item ->
@@ -609,10 +660,54 @@ fun VendorOrdersScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
                     )
+                    HorizontalDivider(color = SolarBorderLight)
+                    Text("تغيير حالة الطلب:", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        vendorControllableStatuses.forEach { statusOption ->
+                            val isSelected = order.status == statusOption
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    if (!isSelected) {
+                                        vendorViewModel.updateOrderStatus(order, statusOption)
+                                    }
+                                },
+                                enabled = !isUpdatingStatus,
+                                label = { Text(statusOption.arabicLabel) },
+                                modifier = Modifier.testTag("vendor_order_status_${statusOption.apiValue}"),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (statusOption == OrderStatus.CANCELLED) SolarRedError else SolarGreenPrimary,
+                                    selectedLabelColor = SolarWhite
+                                )
+                            )
+                        }
+                    }
+                    when (val upd = statusUpdateState) {
+                        NetworkResult.Loading -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(color = SolarGreenPrimary, modifier = Modifier.size(18.dp))
+                            Text("جاري تحديث حالة الطلب...", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                        }
+                        is NetworkResult.Success -> InlineResultBanner(upd.message, isSuccess = true)
+                        is NetworkResult.Error -> InlineResultBanner(upd.arabicMessage, isSuccess = false)
+                        null -> Unit
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { inspectedOrder = null }) { Text("إغلاق") }
+                TextButton(
+                    onClick = {
+                        vendorViewModel.clearOrderStatusUpdateState()
+                        inspectedOrder = null
+                    }
+                ) {
+                    Text("إغلاق")
+                }
             }
         )
     }
@@ -621,7 +716,9 @@ fun VendorOrdersScreen(
 @Composable
 private fun VendorOrderCard(order: Order, onClick: () -> Unit) {
     SolarCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vendor_order_card_${order.id}"),
         onClick = onClick
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -651,11 +748,37 @@ private fun VendorOrderCard(order: Order, onClick: () -> Unit) {
                     color = SolarTextSecondary
                 )
             }
-            Text(
-                text = "الإجمالي: ${YemenLocaleUtils.formatYer(order.effectiveSellerTotal)}",
-                style = MaterialTheme.typography.titleSmall,
-                color = SolarGreenPrimary
-            )
+            val orderDateFmt = YemenLocaleUtils.formatServerDateTime(order.createdAt)
+            if (orderDateFmt.isNotBlank()) {
+                Text(
+                    text = "بتاريخ: $orderDateFmt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SolarTextSecondary
+                )
+            }
+            if (order.cancellationStatus != CancellationRequestStatus.NONE) {
+                CancellationStatusBanner(
+                    status = order.cancellationStatus,
+                    reason = order.cancellationReason,
+                    adminNote = order.cancellationAdminNote
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "الإجمالي: ${YemenLocaleUtils.formatYer(order.effectiveSellerTotal)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = SolarGreenPrimary
+                )
+                Text(
+                    text = "تحديث الحالة والتفاصيل",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SolarGreenDark
+                )
+            }
         }
     }
 }

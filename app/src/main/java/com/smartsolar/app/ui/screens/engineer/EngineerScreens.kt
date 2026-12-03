@@ -59,10 +59,13 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
+import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserSession
+import com.smartsolar.app.domain.model.YemenLocaleUtils
+import com.smartsolar.app.ui.components.CancellationStatusBanner
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.EngineerAvailabilityBadge
 import com.smartsolar.app.ui.components.ErrorStateView
@@ -72,6 +75,7 @@ import com.smartsolar.app.ui.components.RatingStarsDisplay
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
+import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.components.TaskStatusBadge
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
@@ -102,7 +106,7 @@ fun EngineerHomeScreen(
     }
 
     val allTasks = (tasksState as? NetworkResult.Success)?.data.orEmpty()
-    val pendingCount = allTasks.count { it.status == TaskStatus.PENDING }
+    val pendingCount = allTasks.count { it.status.isAwaitingEngineerAction }
     val activeCount = allTasks.count { it.status == TaskStatus.ACCEPTED || it.status == TaskStatus.IN_PROGRESS }
     val completedCount = allTasks.count { it.status == TaskStatus.COMPLETED }
 
@@ -356,7 +360,13 @@ fun EngineerTasksScreen(
                     onOpenServerSettings = onOpenServerSettings
                 )
                 is NetworkResult.Success -> {
-                    val filtered = state.data.filter { statusFilter == null || it.status == statusFilter }
+                    val filtered = state.data.filter {
+                        when (statusFilter) {
+                            null -> true
+                            TaskStatus.PENDING -> it.status.isAwaitingEngineerAction
+                            else -> it.status == statusFilter
+                        }
+                    }
                     if (filtered.isEmpty()) {
                         EmptyStateView(
                             title = "لا توجد مهام في هذه الحالة",
@@ -417,8 +427,25 @@ private fun EngineerTaskCard(
                     Text("الهاتف: ${task.clientPhone}", style = MaterialTheme.typography.bodySmall, color = SolarGreenDark)
                 }
             }
-            if (task.requestedDate.isNotBlank()) {
-                Text("تاريخ الطلب: ${task.requestedDate}", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
+            val createdDisplay = YemenLocaleUtils.formatServerDateTime(task.createdAt)
+            if (createdDisplay.isNotBlank()) {
+                Text("تاريخ الإنشاء: $createdDisplay", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
+            }
+            val prefDisplay = YemenLocaleUtils.formatPreferredDate(task.requestedDate)
+            if (prefDisplay.isNotBlank()) {
+                Text("التاريخ المطلوب: $prefDisplay", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
+            }
+            if (task.autoAssigned) {
+                StatusPill("تعيين تلقائي", SolarAmberSoft, SolarAmberAccent)
+            }
+            if (task.cancellationStatus != CancellationRequestStatus.NONE) {
+                CancellationStatusBanner(
+                    status = task.cancellationStatus,
+                    reason = task.cancellationReason,
+                    adminNote = task.cancellationAdminNote,
+                    requestedAt = task.cancellationRequestedAt,
+                    decidedAt = task.cancellationDecidedAt
+                )
             }
         }
     }
@@ -486,7 +513,26 @@ fun EngineerTaskDetailScreen(
                         } else {
                             Text("رقم الهاتف: محجوب حسب صلاحيات النظام", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                         }
-                        Text("تاريخ الطلب: ${currentTask.requestedDate.ifBlank { currentTask.createdAt }}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                        val createdFmt = YemenLocaleUtils.formatServerDateTime(currentTask.createdAt)
+                        if (createdFmt.isNotBlank()) {
+                            Text("تاريخ الإنشاء: $createdFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                        }
+                        val prefFmt = YemenLocaleUtils.formatPreferredDate(currentTask.requestedDate)
+                        if (prefFmt.isNotBlank()) {
+                            Text("التاريخ المطلوب للزيارة: $prefFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                        }
+                        if (currentTask.autoAssigned) {
+                            Text("طريقة الإسناد: تعيين تلقائي عادل من الخادم", style = MaterialTheme.typography.labelMedium, color = SolarAmberAccent)
+                        }
+                        if (currentTask.cancellationStatus != CancellationRequestStatus.NONE) {
+                            CancellationStatusBanner(
+                                status = currentTask.cancellationStatus,
+                                reason = currentTask.cancellationReason,
+                                adminNote = currentTask.cancellationAdminNote,
+                                requestedAt = currentTask.cancellationRequestedAt,
+                                decidedAt = currentTask.cancellationDecidedAt
+                            )
+                        }
                         HorizontalDivider(color = SolarBorderLight)
                         if (currentTask.systemDetails.isNotBlank()) {
                             Text("تفاصيل المنظومة: ${currentTask.systemDetails}", style = MaterialTheme.typography.bodyMedium)
@@ -556,7 +602,7 @@ fun EngineerTaskDetailScreen(
                             }
                         }
 
-                        if (currentTask.status == TaskStatus.PENDING && currentTask.canAccept) {
+                        if (currentTask.status.isAwaitingEngineerAction && currentTask.canAccept) {
                             Button(
                                 onClick = {
                                     engineerViewModel.acceptTask(
@@ -577,7 +623,7 @@ fun EngineerTaskDetailScreen(
                             }
                         }
 
-                        if (currentTask.status == TaskStatus.ACCEPTED || currentTask.status == TaskStatus.PENDING) {
+                        if (currentTask.status == TaskStatus.ACCEPTED || currentTask.status.isAwaitingEngineerAction) {
                             OutlinedButton(
                                 onClick = {
                                     engineerViewModel.updateTaskProgress(

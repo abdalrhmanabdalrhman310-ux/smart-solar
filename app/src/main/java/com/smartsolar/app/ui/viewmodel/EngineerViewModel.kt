@@ -65,10 +65,15 @@ class EngineerViewModel(
             val engRes = servicesRepository.fetchEngineers()
             if (engRes is NetworkResult.Success) {
                 val matched = engRes.data.firstOrNull { eng ->
-                    (currentEngineerId > 0L && eng.id == currentEngineerId) ||
-                        (currentUserId > 0L && (eng.userId == currentUserId || eng.id == currentUserId)) ||
-                        (currentEmail.isNotBlank() && eng.email.equals(currentEmail.trim(), ignoreCase = true)) ||
-                        (resolvedName.isNotBlank() && eng.fullName.equals(resolvedName, ignoreCase = true))
+                    currentEngineerId > 0L && eng.id == currentEngineerId
+                } ?: engRes.data.firstOrNull { eng ->
+                    currentUserId > 0L && eng.userId > 0L && eng.userId == currentUserId
+                } ?: engRes.data.firstOrNull { eng ->
+                    currentEmail.isNotBlank() && eng.email.equals(currentEmail.trim(), ignoreCase = true)
+                } ?: engRes.data.firstOrNull { eng ->
+                    resolvedName.isNotBlank() && eng.fullName.equals(resolvedName, ignoreCase = true)
+                } ?: engRes.data.firstOrNull { eng ->
+                    currentUserId > 0L && eng.id == currentUserId
                 }
                 if (matched != null) {
                     cachedResolvedEngineerId = matched.id
@@ -82,20 +87,9 @@ class EngineerViewModel(
                 }
             }
 
-            val effectiveEngineerId = currentEngineerId.takeIf { it > 0L } ?: cachedResolvedEngineerId
-
             when (val res = servicesRepository.fetchServiceTasks("engineer")) {
                 is NetworkResult.Success -> {
-                    val scoped = res.data.filter { task ->
-                        task.engineerId == null ||
-                            task.engineerId == 0L ||
-                            task.engineerId == currentUserId ||
-                            (effectiveEngineerId > 0L && task.engineerId == effectiveEngineerId) ||
-                            (task.engineerUserId != null && task.engineerUserId == currentUserId) ||
-                            (resolvedName.isNotBlank() && task.engineerName.equals(resolvedName, ignoreCase = true)) ||
-                            effectiveEngineerId == 0L
-                    }
-                    _tasksState.value = NetworkResult.Success(scoped)
+                    _tasksState.value = NetworkResult.Success(res.data)
                 }
                 is NetworkResult.Error -> _tasksState.value = res
                 NetworkResult.Loading -> Unit

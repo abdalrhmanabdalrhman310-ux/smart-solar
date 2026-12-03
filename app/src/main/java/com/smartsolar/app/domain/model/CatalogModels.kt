@@ -54,20 +54,23 @@ data class CartItem(
 }
 
 enum class OrderStatus(val apiValue: String, val arabicLabel: String) {
-    PENDING("pending", "قيد الانتظار"),
-    CONFIRMED("confirmed", "مؤكد"),
-    PROCESSING("processing", "قيد التجهيز"),
-    SHIPPED("shipped", "تم الشحن"),
-    DELIVERED("delivered", "مكتمل"),
+    PENDING("pending", "تم استلام الطلب"),
+    CONFIRMED("confirmed", "تمت مراجعة الطلب"),
+    PROCESSING("processing", "جاري تجهيز المنتجات"),
+    SHIPPED("shipped", "خرج للتوصيل"),
+    DELIVERED("delivered", "تم تسليم الطلب"),
     CANCELLED("cancelled", "ملغي");
+
+    val isCancellableByClient: Boolean
+        get() = this != DELIVERED && this != CANCELLED
 
     companion object {
         fun fromApi(value: String?): OrderStatus {
             return when (value?.trim()?.lowercase()) {
-                "confirmed", "accepted", "مؤكد" -> CONFIRMED
-                "processing", "in_progress", "قيد التجهيز", "قيد التنفيذ" -> PROCESSING
-                "shipped", "on_the_way", "تم الشحن" -> SHIPPED
-                "delivered", "completed", "done", "مكتمل" -> DELIVERED
+                "confirmed", "accepted", "reviewed", "مؤكد", "تمت المراجعة", "تمت مراجعة الطلب" -> CONFIRMED
+                "processing", "in_progress", "preparing", "قيد التجهيز", "قيد التنفيذ", "جاري تجهيز المنتجات" -> PROCESSING
+                "shipped", "on_the_way", "out_for_delivery", "تم الشحن", "خرج للتوصيل" -> SHIPPED
+                "delivered", "completed", "done", "مكتمل", "تم التسليم", "تم تسليم الطلب" -> DELIVERED
                 "cancelled", "canceled", "rejected", "ملغي" -> CANCELLED
                 else -> PENDING
             }
@@ -97,9 +100,125 @@ data class Order(
     val sellerTotal: Double? = null,
     val status: OrderStatus,
     val createdAt: String,
+    val updatedAt: String = "",
+    val reviewedAt: String = "",
+    val processingAt: String = "",
+    val shippedAt: String = "",
+    val deliveredAt: String = "",
+    val statusHistory: List<StatusHistoryEntry> = emptyList(),
+    val cancellationStatus: CancellationRequestStatus = CancellationRequestStatus.NONE,
+    val cancellationReason: String = "",
+    val cancellationAdminNote: String = "",
+    val cancellationRequestedAt: String = "",
+    val cancellationDecidedAt: String = "",
     val items: List<OrderItem> = emptyList()
 ) {
     val effectiveSellerTotal: Double get() = sellerTotal ?: totalAmount
+
+    val canRequestCancellation: Boolean
+        get() = status.isCancellableByClient &&
+            cancellationStatus != CancellationRequestStatus.PENDING &&
+            cancellationStatus != CancellationRequestStatus.APPROVED
+
+    fun buildTrackingSteps(): List<TrackingStepUi> {
+        val historyByStatus = statusHistory.associateBy { it.status.trim().lowercase() }
+        fun histTimestamp(vararg keys: String): String =
+            keys.firstNotNullOfOrNull { k ->
+                historyByStatus[k]?.timestamp?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+
+        fun histNote(vararg keys: String): String =
+            keys.firstNotNullOfOrNull { k ->
+                historyByStatus[k]?.note?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+
+        fun histActor(vararg keys: String): String =
+            keys.firstNotNullOfOrNull { k ->
+                historyByStatus[k]?.updatedBy?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+
+        val currentStageIndex = when (status) {
+            OrderStatus.PENDING -> 0
+            OrderStatus.CONFIRMED -> 1
+            OrderStatus.PROCESSING -> 2
+            OrderStatus.SHIPPED -> 3
+            OrderStatus.DELIVERED -> 4
+            OrderStatus.CANCELLED -> -1
+        }
+
+        val receivedTs = createdAt.ifBlank { histTimestamp("pending", "received") }
+        val reviewedTs = reviewedAt.ifBlank { histTimestamp("confirmed", "reviewed") }
+        val processingTs = processingAt.ifBlank { histTimestamp("processing", "preparing") }
+        val shippedTs = shippedAt.ifBlank { histTimestamp("shipped", "out_for_delivery") }
+        val deliveredTs = deliveredAt.ifBlank { histTimestamp("delivered", "completed") }
+        val timestamps = listOf(receivedTs, reviewedTs, processingTs, shippedTs, deliveredTs)
+
+        fun resolveState(index: Int): TrackingStepState {
+            if (status == OrderStatus.CANCELLED) {
+                return if (timestamps[index].isNotBlank() || index == 0) {
+                    TrackingStepState.COMPLETED
+                } else {
+                    TrackingStepState.CANCELLED
+                }
+            }
+            return when {
+                index < currentStageIndex -> TrackingStepState.COMPLETED
+                index == currentStageIndex -> {
+                    if (index == 4) TrackingStepState.COMPLETED else TrackingStepState.CURRENT
+                }
+                timestamps[index].isNotBlank() -> TrackingStepState.COMPLETED
+                else -> TrackingStepState.PENDING
+            }
+        }
+
+        return listOf(
+            TrackingStepUi(
+                stepNumber = 1,
+                key = "pending",
+                title = "تم استلام الطلب",
+                state = resolveState(0),
+                timestamp = receivedTs,
+                note = histNote("pending", "received"),
+                updatedBy = histActor("pending", "received")
+            ),
+            TrackingStepUi(
+                stepNumber = 2,
+                key = "confirmed",
+                title = "تمت مراجعة الطلب",
+                state = resolveState(1),
+                timestamp = reviewedTs,
+                note = histNote("confirmed", "reviewed"),
+                updatedBy = histActor("confirmed", "reviewed")
+            ),
+            TrackingStepUi(
+                stepNumber = 3,
+                key = "processing",
+                title = "جاري تجهيز المنتجات",
+                state = resolveState(2),
+                timestamp = processingTs,
+                note = histNote("processing", "preparing"),
+                updatedBy = histActor("processing", "preparing")
+            ),
+            TrackingStepUi(
+                stepNumber = 4,
+                key = "shipped",
+                title = "خرج الطلب للتوصيل",
+                state = resolveState(3),
+                timestamp = shippedTs,
+                note = histNote("shipped", "out_for_delivery"),
+                updatedBy = histActor("shipped", "out_for_delivery")
+            ),
+            TrackingStepUi(
+                stepNumber = 5,
+                key = "delivered",
+                title = "تم تسليم الطلب",
+                state = resolveState(4),
+                timestamp = deliveredTs,
+                note = histNote("delivered", "completed"),
+                updatedBy = histActor("delivered", "completed")
+            )
+        )
+    }
 }
 
 data class VendorDashboardStats(

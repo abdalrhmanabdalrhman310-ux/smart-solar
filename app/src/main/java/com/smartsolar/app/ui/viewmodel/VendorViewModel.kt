@@ -36,6 +36,9 @@ class VendorViewModel(
     private val _deleteProductState = MutableStateFlow<NetworkResult<Unit>?>(null)
     val deleteProductState: StateFlow<NetworkResult<Unit>?> = _deleteProductState.asStateFlow()
 
+    private val _orderStatusUpdateState = MutableStateFlow<NetworkResult<Order>?>(null)
+    val orderStatusUpdateState: StateFlow<NetworkResult<Order>?> = _orderStatusUpdateState.asStateFlow()
+
     private var lastServerSalesTotal: Double? = null
 
     fun loadVendorDashboard(vendorId: Long) {
@@ -43,14 +46,12 @@ class VendorViewModel(
         loadVendorOrders()
     }
 
-    fun loadVendorProducts(vendorId: Long) {
+    fun loadVendorProducts(@Suppress("UNUSED_PARAMETER") vendorId: Long) {
         viewModelScope.launch {
             _productsState.value = NetworkResult.Loading
             when (val res = catalogRepository.fetchProducts(mine = true)) {
                 is NetworkResult.Success -> {
-                    // Enforce strict vendor isolation: never allow modifying other vendors' products
-                    val ownProducts = res.data.filter { it.vendorId == 0L || it.vendorId == vendorId }
-                    _productsState.value = NetworkResult.Success(ownProducts)
+                    _productsState.value = NetworkResult.Success(res.data)
                     recalculateStats()
                 }
                 is NetworkResult.Error -> _productsState.value = res
@@ -59,19 +60,58 @@ class VendorViewModel(
         }
     }
 
-    fun loadVendorOrders() {
+    fun loadVendorOrders(showLoading: Boolean = true) {
         viewModelScope.launch {
-            _ordersState.value = NetworkResult.Loading
-            when (val res = catalogRepository.fetchOrders("vendor")) {
+            if (showLoading || _ordersState.value !is NetworkResult.Success) {
+                _ordersState.value = NetworkResult.Loading
+            }
+            when (val res = catalogRepository.fetchOrders("seller")) {
                 is NetworkResult.Success -> {
                     _ordersState.value = NetworkResult.Success(res.data.first)
                     lastServerSalesTotal = res.data.second
                     recalculateStats()
                 }
-                is NetworkResult.Error -> _ordersState.value = res
+                is NetworkResult.Error -> {
+                    if (showLoading || _ordersState.value !is NetworkResult.Success) {
+                        _ordersState.value = res
+                    }
+                }
                 NetworkResult.Loading -> Unit
             }
         }
+    }
+
+    fun updateOrderStatus(order: Order, newStatus: com.smartsolar.app.domain.model.OrderStatus) {
+        if (_orderStatusUpdateState.value is NetworkResult.Loading) return
+        viewModelScope.launch {
+            _orderStatusUpdateState.value = NetworkResult.Loading
+            when (val res = catalogRepository.updateOrderStatus(order.id, newStatus)) {
+                is NetworkResult.Success -> {
+                    val merged = if (res.data.items.isNotEmpty() && res.data.id > 0L) {
+                        res.data
+                    } else {
+                        order.copy(status = newStatus)
+                    }
+                    val currentOrders = (_ordersState.value as? NetworkResult.Success)?.data
+                    if (currentOrders != null) {
+                        _ordersState.value = NetworkResult.Success(
+                            currentOrders.map { if (it.id == order.id) merged else it }
+                        )
+                        recalculateStats()
+                    }
+                    _orderStatusUpdateState.value = NetworkResult.Success(merged, res.message)
+                    loadVendorOrders(showLoading = false)
+                }
+                is NetworkResult.Error -> {
+                    _orderStatusUpdateState.value = res
+                }
+                NetworkResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun clearOrderStatusUpdateState() {
+        _orderStatusUpdateState.value = null
     }
 
     fun saveProduct(
@@ -84,13 +124,6 @@ class VendorViewModel(
         stockText: String,
         imageUri: Uri?
     ) {
-        if (editingProduct != null && editingProduct.vendorId != 0L && editingProduct.vendorId != currentVendorId) {
-            _productMutationState.value = NetworkResult.Error(
-                NetworkErrorType.FORBIDDEN_OR_PENDING_APPROVAL,
-                "غير مسموح بتعديل منتجات بائع آخر."
-            )
-            return
-        }
         val price = priceText.trim().toDoubleOrNull()
         val stock = stockText.trim().toIntOrNull()
         val error = when {
@@ -125,13 +158,6 @@ class VendorViewModel(
     }
 
     fun deleteProduct(currentVendorId: Long, product: Product) {
-        if (product.vendorId != 0L && product.vendorId != currentVendorId) {
-            _deleteProductState.value = NetworkResult.Error(
-                NetworkErrorType.FORBIDDEN_OR_PENDING_APPROVAL,
-                "غير مسموح بحذف منتجات بائع آخر."
-            )
-            return
-        }
         viewModelScope.launch {
             _deleteProductState.value = NetworkResult.Loading
             val res = catalogRepository.deleteVendorProduct(product.id)

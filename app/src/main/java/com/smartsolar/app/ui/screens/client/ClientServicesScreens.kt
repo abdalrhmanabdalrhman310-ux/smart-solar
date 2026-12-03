@@ -82,10 +82,14 @@ import com.smartsolar.app.ui.components.RatingStarsDisplay
 import com.smartsolar.app.ui.components.SingleImagePickerField
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.SolarDatePickerField
 import com.smartsolar.app.ui.components.SolarNetworkImage
+import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBlueInfo
+import com.smartsolar.app.ui.theme.SolarBlueSoft
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
@@ -228,13 +232,16 @@ fun InstallationRequestScreen(
                             modifier = Modifier.fillMaxWidth().testTag("install_description_input")
                         )
 
-                        OutlinedTextField(
-                            value = requestedDate,
-                            onValueChange = { requestedDate = it },
-                            label = { Text("التاريخ المفضل (اختياري، مثال: 2026-12-01)") },
-                            leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("install_date_input")
+                        SolarDatePickerField(
+                            selectedDateIso = requestedDate,
+                            onDateSelected = { requestedDate = it },
+                            label = "التاريخ المفضل للزيارة / التركيب (اختياري)",
+                            testTag = "install_date_input"
+                        )
+                        Text(
+                            text = "يُسجل تاريخ ووقت إنشاء الطلب تلقائياً وفق توقيت الخادم عند الإرسال.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarTextSecondary
                         )
 
                         SingleImagePickerField(
@@ -244,36 +251,48 @@ fun InstallationRequestScreen(
                             testTag = "install_site_image_picker"
                         )
 
-                        // Selected engineer card
+                        // Selected engineer card / fair auto-assignment
                         SolarCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("المهندس المختار (اختياري)", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = selectedEngineer?.fullName ?: "لم يتم تحديد مهندس (يُعين من الإدارة)",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SolarTextSecondary
-                                    )
-                                }
-                                Row {
-                                    if (selectedEngineer != null) {
-                                        IconButton(onClick = { clientViewModel.selectEngineerForRequest(null) }) {
-                                            Icon(Icons.Default.Close, contentDescription = "إلغاء اختيار المهندس")
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("تعيين المهندس (اختياري)", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = selectedEngineer?.let { "المختار يدوياً: ${it.fullName}" }
+                                                ?: "تعيين تلقائي عادل من الخادم لأقرب مهندس متاح",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (selectedEngineer != null) SolarGreenDark else SolarTextSecondary
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (selectedEngineer != null) {
+                                            IconButton(onClick = { clientViewModel.selectEngineerForRequest(null) }) {
+                                                Icon(Icons.Default.Close, contentDescription = "العودة للتعيين التلقائي")
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = onSelectEngineer,
+                                            modifier = Modifier.testTag("install_pick_engineer_button")
+                                        ) {
+                                            Icon(Icons.Default.Engineering, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(if (selectedEngineer == null) "اختيار مهندس" else "تغيير")
                                         }
                                     }
-                                    OutlinedButton(
-                                        onClick = onSelectEngineer,
-                                        modifier = Modifier.testTag("install_pick_engineer_button")
-                                    ) {
-                                        Icon(Icons.Default.Engineering, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (selectedEngineer == null) "اختيار" else "تغيير")
-                                    }
                                 }
+                                Text(
+                                    text = if (selectedEngineer == null) {
+                                        "عند عدم اختيار مهندس، يوزّع الخادم الطلب تلقائياً على المهندسين النشطين والمتاحين الأقل مهاماً، وإذا لم يتوفر مهندس متاح يوضع الطلب بانتظار التعيين."
+                                    } else {
+                                        "يمكنك إلغاء الاختيار للعودة إلى التوزيع التلقائي العادل."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarTextSecondary
+                                )
                             }
                         }
 
@@ -446,6 +465,11 @@ fun EngineersScreen(
                 }
 
                 RatingStarsDisplay(rating = eng.averageRating, count = eng.ratingsCount)
+                StatusPill(
+                    label = "المهام النشطة الحالية: ${eng.activeTasksCount}",
+                    background = SolarBlueSoft,
+                    foreground = SolarBlueInfo
+                )
                 if (eng.city.isNotBlank()) {
                     Text("المدينة: ${eng.city}", style = MaterialTheme.typography.bodyMedium)
                 }
@@ -617,6 +641,11 @@ private fun EngineerCardItem(
                             text = "خبرة ${engineer.yearsOfExperience} سنوات",
                             style = MaterialTheme.typography.labelSmall,
                             color = SolarTextSecondary
+                        )
+                        Text(
+                            text = "المهام النشطة: ${engineer.activeTasksCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarBlueInfo
                         )
                         RatingStarsDisplay(rating = engineer.averageRating, count = engineer.ratingsCount)
                     }
@@ -833,13 +862,16 @@ fun MaintenanceRequestScreen(
                             }
                         }
 
-                        OutlinedTextField(
-                            value = requestedDate,
-                            onValueChange = { requestedDate = it },
-                            label = { Text("التاريخ المفضل للزيارة (اختياري)") },
-                            leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("maint_date_input")
+                        SolarDatePickerField(
+                            selectedDateIso = requestedDate,
+                            onDateSelected = { requestedDate = it },
+                            label = "التاريخ المفضل للزيارة (اختياري)",
+                            testTag = "maint_date_input"
+                        )
+                        Text(
+                            text = "يُسجل تاريخ ووقت إنشاء البلاغ تلقائياً وفق توقيت الخادم عند الإرسال.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SolarTextSecondary
                         )
 
                         SingleImagePickerField(
@@ -850,32 +882,46 @@ fun MaintenanceRequestScreen(
                         )
 
                         SolarCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("اختيار مهندس (اختياري)", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = selectedEngineer?.fullName ?: "تعيين تلقائي لأقرب مهندس متاح",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SolarTextSecondary
-                                    )
-                                }
-                                Row {
-                                    if (selectedEngineer != null) {
-                                        IconButton(onClick = { clientViewModel.selectEngineerForRequest(null) }) {
-                                            Icon(Icons.Default.Close, contentDescription = "إلغاء اختيار المهندس")
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("تعيين المهندس (اختياري)", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = selectedEngineer?.let { "المختار يدوياً: ${it.fullName}" }
+                                                ?: "تعيين تلقائي عادل من الخادم لأقرب مهندس متاح",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (selectedEngineer != null) SolarGreenDark else SolarTextSecondary
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (selectedEngineer != null) {
+                                            IconButton(onClick = { clientViewModel.selectEngineerForRequest(null) }) {
+                                                Icon(Icons.Default.Close, contentDescription = "العودة للتعيين التلقائي")
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = onSelectEngineer,
+                                            modifier = Modifier.testTag("maint_pick_engineer_button")
+                                        ) {
+                                            Icon(Icons.Default.Engineering, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(if (selectedEngineer == null) "اختيار مهندس" else "تغيير")
                                         }
                                     }
-                                    OutlinedButton(
-                                        onClick = onSelectEngineer,
-                                        modifier = Modifier.testTag("maint_pick_engineer_button")
-                                    ) {
-                                        Text(if (selectedEngineer == null) "اختيار" else "تغيير")
-                                    }
                                 }
+                                Text(
+                                    text = if (selectedEngineer == null) {
+                                        "عند عدم اختيار مهندس، يوزّع الخادم طلب الصيانة تلقائياً وفق التخصص وعدد المهام النشطة، أو يُدرج بانتظار التعيين عند انشغال الجميع."
+                                    } else {
+                                        "يمكنك إلغاء الاختيار للعودة إلى التوزيع التلقائي العادل."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SolarTextSecondary
+                                )
                             }
                         }
 

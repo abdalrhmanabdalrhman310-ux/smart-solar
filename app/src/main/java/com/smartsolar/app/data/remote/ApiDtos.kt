@@ -210,6 +210,24 @@ data class OrderItemDto(
     @Json(name = "image_url") val imageUrl: String? = null
 )
 
+data class StatusHistoryEntryDto(
+    val status: String? = null,
+    val label: String? = null,
+    val timestamp: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
+    val note: String? = null,
+    val notes: String? = null,
+    @Json(name = "updated_by") val updatedBy: String? = null
+)
+
+data class CancellationRequestDto(
+    val action: String = PhpEndpointContract.ACTION_REQUEST_CANCEL,
+    val id: Long,
+    @Json(name = "cancellation_reason") val cancellationReason: String,
+    val reason: String = cancellationReason
+)
+
 data class OrderDto(
     val id: Long = 0L,
     @Json(name = "order_number") val orderNumber: String? = null,
@@ -227,12 +245,29 @@ data class OrderDto(
     val total: Double? = null,
     val status: String? = null,
     @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
+    @Json(name = "reviewed_at") val reviewedAt: String? = null,
+    @Json(name = "confirmed_at") val confirmedAt: String? = null,
+    @Json(name = "processing_at") val processingAt: String? = null,
+    @Json(name = "shipped_at") val shippedAt: String? = null,
+    @Json(name = "delivered_at") val deliveredAt: String? = null,
+    @Json(name = "status_history") val statusHistory: List<StatusHistoryEntryDto>? = null,
+    val timeline: List<StatusHistoryEntryDto>? = null,
+    @Json(name = "cancellation_status") val cancellationStatus: String? = null,
+    @Json(name = "cancellation_reason") val cancellationReason: String? = null,
+    @Json(name = "cancellation_admin_note") val cancellationAdminNote: String? = null,
+    @Json(name = "cancellation_decision_note") val cancellationDecisionNote: String? = null,
+    @Json(name = "cancellation_requested_at") val cancellationRequestedAt: String? = null,
+    @Json(name = "cancellation_decided_at") val cancellationDecidedAt: String? = null,
     val items: List<OrderItemDto>? = null
 )
 
 data class OrdersPayloadDto(
     val orders: List<OrderDto>? = null,
+    @Json(name = "vendor_orders") val vendorOrders: List<OrderDto>? = null,
+    @Json(name = "seller_orders") val sellerOrders: List<OrderDto>? = null,
     val items: List<OrderDto>? = null,
+    val rows: List<OrderDto>? = null,
     @Json(name = "total_sales") val totalSales: Double? = null
 )
 
@@ -288,6 +323,10 @@ data class EngineerDto(
     @Json(name = "rating_count") val ratingCount: Int? = null,
     val availability: String? = null,
     val status: String? = null,
+    @Json(name = "active_tasks_count") val activeTasksCount: Int? = null,
+    @Json(name = "active_tasks") val activeTasks: Int? = null,
+    @Json(name = "current_tasks_count") val currentTasksCount: Int? = null,
+    @Json(name = "last_assigned_at") val lastAssignedAt: String? = null,
     val ratings: List<EngineerRatingDto>? = null
 )
 
@@ -325,6 +364,10 @@ data class ServiceTaskDto(
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
     @Json(name = "engineer_user_id") val engineerUserId: Long? = null,
     @Json(name = "engineer_name") val engineerName: String? = null,
+    @Json(name = "assignment_mode") val assignmentMode: String? = null,
+    @Json(name = "assignment_status") val assignmentStatus: String? = null,
+    @Json(name = "auto_assign") val autoAssign: Boolean? = null,
+    @Json(name = "auto_assigned") val autoAssigned: Boolean? = null,
     val image: String? = null,
     @Json(name = "image_url") val imageUrl: String? = null,
     @Json(name = "site_image") val siteImage: String? = null,
@@ -335,6 +378,22 @@ data class ServiceTaskDto(
     @Json(name = "preferred_date") val preferredDate: String? = null,
     @Json(name = "requested_date") val requestedDate: String? = null,
     @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "updated_at") val updatedAt: String? = null,
+    @Json(name = "reviewed_at") val reviewedAt: String? = null,
+    @Json(name = "assigned_at") val assignedAt: String? = null,
+    @Json(name = "accepted_at") val acceptedAt: String? = null,
+    @Json(name = "started_at") val startedAt: String? = null,
+    @Json(name = "in_progress_at") val inProgressAt: String? = null,
+    @Json(name = "completed_at") val completedAt: String? = null,
+    @Json(name = "resolved_at") val resolvedAt: String? = null,
+    @Json(name = "status_history") val statusHistory: List<StatusHistoryEntryDto>? = null,
+    val timeline: List<StatusHistoryEntryDto>? = null,
+    @Json(name = "cancellation_status") val cancellationStatus: String? = null,
+    @Json(name = "cancellation_reason") val cancellationReason: String? = null,
+    @Json(name = "cancellation_admin_note") val cancellationAdminNote: String? = null,
+    @Json(name = "cancellation_decision_note") val cancellationDecisionNote: String? = null,
+    @Json(name = "cancellation_requested_at") val cancellationRequestedAt: String? = null,
+    @Json(name = "cancellation_decided_at") val cancellationDecidedAt: String? = null,
     @Json(name = "is_rated") val isRated: Boolean? = null,
     @Json(name = "can_accept") val canAccept: Boolean? = null
 )
@@ -344,7 +403,9 @@ data class ServiceTasksPayloadDto(
     val maintenance: List<ServiceTaskDto>? = null,
     val tasks: List<ServiceTaskDto>? = null,
     val requests: List<ServiceTaskDto>? = null,
-    val items: List<ServiceTaskDto>? = null
+    val items: List<ServiceTaskDto>? = null,
+    val rows: List<ServiceTaskDto>? = null,
+    val list: List<ServiceTaskDto>? = null
 )
 
 data class CreateInstallationRequestDto(
@@ -358,7 +419,9 @@ data class CreateInstallationRequestDto(
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
     val description: String = notes,
     @Json(name = "requested_date") val requestedDate: String = preferredDate,
-    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId
+    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
+    @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
+    @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto"
 )
 
 data class UpdateInstallationRequestDto(
@@ -373,7 +436,9 @@ data class UpdateInstallationRequestDto(
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
     val description: String = notes,
     @Json(name = "requested_date") val requestedDate: String = preferredDate,
-    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId
+    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
+    @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
+    @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto"
 )
 
 data class CreateMaintenanceRequestDto(
@@ -384,7 +449,9 @@ data class CreateMaintenanceRequestDto(
     val phone: String,
     val priority: String = "medium",
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
-    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId
+    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
+    @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
+    @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto"
 )
 
 data class UpdateMaintenanceRequestDto(
@@ -396,7 +463,9 @@ data class UpdateMaintenanceRequestDto(
     val phone: String,
     val priority: String = "medium",
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
-    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId
+    @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
+    @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
+    @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto"
 )
 
 data class UpdateTaskStatusRequestDto(
@@ -497,6 +566,9 @@ data class NotificationDto(
     val title: String? = null,
     val message: String? = null,
     val type: String? = null,
+    @Json(name = "event_type") val eventType: String? = null,
+    @Json(name = "reference_type") val referenceType: String? = null,
+    @Json(name = "reference_id") val referenceId: Long? = null,
     @Json(name = "is_read") val isRead: Boolean? = null,
     @Json(name = "created_at") val createdAt: String? = null
 )

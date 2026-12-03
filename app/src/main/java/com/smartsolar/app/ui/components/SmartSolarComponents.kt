@@ -20,11 +20,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -34,14 +39,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,9 +73,13 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
+import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.TaskStatus
+import com.smartsolar.app.domain.model.TrackingStepState
+import com.smartsolar.app.domain.model.TrackingStepUi
+import com.smartsolar.app.domain.model.YemenLocaleUtils
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBlueInfo
@@ -395,10 +409,9 @@ fun EngineerAvailabilityBadge(availability: EngineerAvailability) {
 @Composable
 fun TaskStatusBadge(status: TaskStatus) {
     val (bg, fg) = when (status) {
-        TaskStatus.PENDING -> SolarAmberSoft to SolarAmberAccent
-        TaskStatus.ACCEPTED -> SolarBlueSoft to SolarBlueInfo
-        TaskStatus.IN_PROGRESS -> SolarGreenLight to SolarGreenDark
-        TaskStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
+        TaskStatus.PENDING, TaskStatus.AWAITING_ASSIGNMENT -> SolarAmberSoft to SolarAmberAccent
+        TaskStatus.UNDER_REVIEW, TaskStatus.ASSIGNED, TaskStatus.ACCEPTED -> SolarBlueSoft to SolarBlueInfo
+        TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
         TaskStatus.CANCELLED -> SolarRedSoft to SolarRedError
     }
     StatusPill(label = status.arabicLabel, background = bg, foreground = fg)
@@ -413,6 +426,307 @@ fun OrderStatusBadge(status: OrderStatus) {
         OrderStatus.CANCELLED -> SolarRedSoft to SolarRedError
     }
     StatusPill(label = status.arabicLabel, background = bg, foreground = fg)
+}
+
+@Composable
+fun CancellationStatusBanner(
+    status: CancellationRequestStatus,
+    reason: String = "",
+    adminNote: String = "",
+    requestedAt: String = "",
+    decidedAt: String = "",
+    modifier: Modifier = Modifier
+) {
+    if (status == CancellationRequestStatus.NONE) return
+    val (bg, fg, icon) = when (status) {
+        CancellationRequestStatus.PENDING -> Triple(SolarAmberSoft, SolarAmberAccent, Icons.Default.HourglassEmpty)
+        CancellationRequestStatus.APPROVED -> Triple(SolarRedSoft, SolarRedError, Icons.Default.Cancel)
+        CancellationRequestStatus.REJECTED -> Triple(SolarBlueSoft, SolarBlueInfo, Icons.Default.Info)
+        CancellationRequestStatus.NONE -> return
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = bg,
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
+                Text(
+                    text = status.arabicLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = fg,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (reason.isNotBlank()) {
+                Text(
+                    text = "سبب الإلغاء: $reason",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SolarTextPrimary
+                )
+            }
+            if (adminNote.isNotBlank()) {
+                Text(
+                    text = "قرار الإدارة: $adminNote",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SolarTextPrimary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            val formattedReq = YemenLocaleUtils.formatServerDateTime(requestedAt)
+            if (formattedReq.isNotBlank()) {
+                Text(
+                    text = "تاريخ طلب الإلغاء: $formattedReq",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SolarTextSecondary
+                )
+            }
+            val formattedDec = YemenLocaleUtils.formatServerDateTime(decidedAt)
+            if (formattedDec.isNotBlank()) {
+                Text(
+                    text = "تاريخ قرار الإدارة: $formattedDec",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SolarTextSecondary
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SolarDatePickerField(
+    selectedDateIso: String,
+    onDateSelected: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String = "اضغط لاختيار التاريخ",
+    testTag: String = "date_picker_field"
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    val displayText = remember(selectedDateIso) {
+        YemenLocaleUtils.formatPreferredDate(selectedDateIso)
+    }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = displayText,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            placeholder = { Text(placeholder) },
+            leadingIcon = {
+                IconButton(onClick = { showDialog = true }) {
+                    Icon(Icons.Default.CalendarToday, contentDescription = label, tint = SolarGreenPrimary)
+                }
+            },
+            trailingIcon = {
+                if (selectedDateIso.isNotBlank()) {
+                    IconButton(onClick = { onDateSelected("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "مسح التاريخ")
+                    }
+                }
+            },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .padding(end = if (selectedDateIso.isNotBlank()) 44.dp else 0.dp)
+                .clickable { showDialog = true }
+        )
+    }
+
+    if (showDialog) {
+        val initialMillis = remember(selectedDateIso) {
+            YemenLocaleUtils.parseIsoDateToUtcMillis(selectedDateIso) ?: System.currentTimeMillis()
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            onDateSelected(YemenLocaleUtils.formatUtcMillisToIsoDate(millis))
+                        }
+                        showDialog = false
+                    }
+                ) {
+                    Text("تأكيد", color = SolarGreenPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text("إلغاء")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+
+@Composable
+fun TrackingTimelineView(
+    steps: List<TrackingStepUi>,
+    cancellationStatus: CancellationRequestStatus = CancellationRequestStatus.NONE,
+    cancellationReason: String = "",
+    cancellationAdminNote: String = "",
+    cancellationRequestedAt: String = "",
+    cancellationDecidedAt: String = "",
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        CancellationStatusBanner(
+            status = cancellationStatus,
+            reason = cancellationReason,
+            adminNote = cancellationAdminNote,
+            requestedAt = cancellationRequestedAt,
+            decidedAt = cancellationDecidedAt
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            steps.forEachIndexed { index, step ->
+                val isLast = index == steps.lastIndex
+                val (circleBg, circleFg, titleColor) = when (step.state) {
+                    TrackingStepState.COMPLETED -> Triple(SolarGreenLight, SolarGreenDark, SolarTextPrimary)
+                    TrackingStepState.CURRENT -> Triple(SolarGreenPrimary, SolarWhite, SolarGreenDark)
+                    TrackingStepState.WAITING -> Triple(SolarAmberSoft, SolarAmberAccent, SolarAmberAccent)
+                    TrackingStepState.CANCELLED -> Triple(SolarRedSoft, SolarRedError, SolarTextSecondary)
+                    TrackingStepState.PENDING -> Triple(SolarGraySoft, SolarGrayMuted, SolarTextSecondary)
+                }
+                val connectorColor = if (step.state == TrackingStepState.COMPLETED) SolarGreenPrimary else SolarBorderLight
+                val formattedTs = YemenLocaleUtils.formatServerDateTime(step.timestamp)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(32.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(circleBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when (step.state) {
+                                TrackingStepState.COMPLETED -> Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = step.title,
+                                    tint = circleFg,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                TrackingStepState.CURRENT -> Icon(
+                                    Icons.Default.Schedule,
+                                    contentDescription = step.title,
+                                    tint = circleFg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                TrackingStepState.WAITING -> Icon(
+                                    Icons.Default.HourglassEmpty,
+                                    contentDescription = step.title,
+                                    tint = circleFg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                TrackingStepState.CANCELLED -> Icon(
+                                    Icons.Default.Cancel,
+                                    contentDescription = step.title,
+                                    tint = circleFg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                TrackingStepState.PENDING -> Text(
+                                    text = "${step.stepNumber}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = circleFg,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (!isLast) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(28.dp)
+                                    .background(connectorColor)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(bottom = if (isLast) 4.dp else 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = step.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = titleColor,
+                                fontWeight = if (step.state == TrackingStepState.CURRENT || step.state == TrackingStepState.COMPLETED) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            when (step.state) {
+                                TrackingStepState.CURRENT -> StatusPill("المرحلة الحالية", SolarGreenLight, SolarGreenDark)
+                                TrackingStepState.WAITING -> StatusPill("بانتظار التعيين", SolarAmberSoft, SolarAmberAccent)
+                                else -> Unit
+                            }
+                        }
+
+                        if (formattedTs.isNotBlank()) {
+                            Text(
+                                text = formattedTs,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarTextSecondary
+                            )
+                        }
+                        if (step.note.isNotBlank()) {
+                            Text(
+                                text = step.note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SolarTextPrimary
+                            )
+                        }
+                        if (step.updatedBy.isNotBlank()) {
+                            Text(
+                                text = "بواسطة: ${step.updatedBy}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

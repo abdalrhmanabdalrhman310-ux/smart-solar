@@ -26,6 +26,7 @@ import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.SolarAssumptions
 import com.smartsolar.app.domain.model.SolarDesignResult
+import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.YemenLocaleUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -89,6 +90,9 @@ class ClientViewModel(
 
     private val _serviceTaskActionState = MutableStateFlow<NetworkResult<Unit>?>(null)
     val serviceTaskActionState: StateFlow<NetworkResult<Unit>?> = _serviceTaskActionState.asStateFlow()
+
+    private val _taskDetailForEdit = MutableStateFlow<NetworkResult<ServiceTask>?>(null)
+    val taskDetailForEdit: StateFlow<NetworkResult<ServiceTask>?> = _taskDetailForEdit.asStateFlow()
 
     // Solar Calculator
     private val _calculatorMode = MutableStateFlow(CalculatorInputMode.APPLIANCES_BATCH)
@@ -326,7 +330,7 @@ class ClientViewModel(
     fun loadOrders() {
         viewModelScope.launch {
             _ordersState.value = NetworkResult.Loading
-            when (val res = catalogRepository.fetchOrders("client")) {
+            when (val res = catalogRepository.fetchOrders("customer")) {
                 is NetworkResult.Success -> _ordersState.value = NetworkResult.Success(res.data.first)
                 is NetworkResult.Error -> _ordersState.value = res
                 NetworkResult.Loading -> Unit
@@ -374,6 +378,35 @@ class ClientViewModel(
         }
     }
 
+    fun requestOrderCancellation(order: Order, reason: String) {
+        if (!order.canRequestCancellation) {
+            _orderActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "لا يمكن طلب إلغاء هذا الطلب في حالته الحالية."
+            )
+            return
+        }
+        val cleanReason = reason.trim()
+        if (cleanReason.length < 4) {
+            _orderActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى كتابة سبب واضح لطلب الإلغاء (4 أحرف على الأقل)."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _orderActionState.value = NetworkResult.Loading
+            when (val res = catalogRepository.requestOrderCancellation(order.id, cleanReason)) {
+                is NetworkResult.Success -> {
+                    loadOrders()
+                    _orderActionState.value = NetworkResult.Success(Unit, res.message)
+                }
+                is NetworkResult.Error -> _orderActionState.value = res
+                NetworkResult.Loading -> Unit
+            }
+        }
+    }
+
     fun deleteClientOrder(orderId: Long) {
         viewModelScope.launch {
             _orderActionState.value = NetworkResult.Loading
@@ -389,6 +422,24 @@ class ClientViewModel(
         _orderActionState.value = null
     }
 
+    fun loadServiceTaskForEdit(task: ServiceTask) {
+        _taskDetailForEdit.value = NetworkResult.Success(task)
+        viewModelScope.launch {
+            when (val res = servicesRepository.fetchServiceTaskDetail(task.id, task.serviceType)) {
+                is NetworkResult.Success -> _taskDetailForEdit.value = res
+                is NetworkResult.Error -> {
+                    // Keep the already-loaded list record so editing works even if action=detail isn't exposed yet
+                    _taskDetailForEdit.value = NetworkResult.Success(task)
+                }
+                NetworkResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun clearTaskDetailForEdit() {
+        _taskDetailForEdit.value = null
+    }
+
     fun updateServiceTask(
         task: ServiceTask,
         location: String,
@@ -399,12 +450,36 @@ class ClientViewModel(
         newImageUri: Uri?,
         phone: String = task.clientPhone.orEmpty(),
         roofType: String = task.roofType.ifBlank { "مسطح خرساني" },
-        priority: String = task.priority.ifBlank { "medium" }
+        priority: String = task.priority.ifBlank { "medium" },
+        preferredEngineerId: Long? = task.preferredEngineerId ?: task.engineerId
     ) {
-        if (location.trim().length < 3 || systemDetails.trim().length < 3) {
+        if (!task.canEditByClient) {
             _serviceTaskActionState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
-                "يرجى استكمال الموقع وتفاصيل المنظومة."
+                "لا يمكن تعديل هذا الطلب بعد بدء التنفيذ أو الاكتمال."
+            )
+            return
+        }
+        if (location.trim().length < 3) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال الموقع / العنوان بوضوح."
+            )
+            return
+        }
+        if (task.serviceType == ServiceType.INSTALLATION && systemDetails.trim().length < 3) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى استكمال تفاصيل المنظومة المطلوبة."
+            )
+            return
+        }
+        if (task.serviceType == ServiceType.MAINTENANCE &&
+            (issueType.trim().length < 3 || description.trim().length < 4)
+        ) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال عنوان المشكلة ووصف العطل بوضوح."
             )
             return
         }
@@ -421,6 +496,7 @@ class ClientViewModel(
             YemenLocaleUtils.cleanPhone(phone)
         }
         val effectiveDate = requestedDate.trim().ifBlank { defaultTomorrowDate() }
+        val cleanEngId = preferredEngineerId?.takeIf { it > 0L }
         viewModelScope.launch {
             _serviceTaskActionState.value = NetworkResult.Loading
             val res = if (task.serviceType == ServiceType.INSTALLATION) {
@@ -433,7 +509,7 @@ class ClientViewModel(
                     siteImageUri = newImageUri,
                     phone = cleanedPhone,
                     roofType = roofType,
-                    engineerId = task.engineerId,
+                    engineerId = cleanEngId,
                     currentStatus = task.status
                 )
             } else {
@@ -447,11 +523,40 @@ class ClientViewModel(
                     faultImageUri = newImageUri,
                     phone = cleanedPhone,
                     priority = priority,
-                    engineerId = task.engineerId,
+                    engineerId = cleanEngId,
                     currentStatus = task.status
                 )
             }
             when (res) {
+                is NetworkResult.Success -> {
+                    loadClientServiceRequests()
+                    _serviceTaskActionState.value = NetworkResult.Success(Unit, res.message)
+                }
+                is NetworkResult.Error -> _serviceTaskActionState.value = res
+                NetworkResult.Loading -> Unit
+            }
+        }
+    }
+
+    fun requestServiceTaskCancellation(task: ServiceTask, reason: String) {
+        if (!task.canRequestCancellation) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "لا يمكن طلب إلغاء هذا الطلب في حالته الحالية."
+            )
+            return
+        }
+        val cleanReason = reason.trim()
+        if (cleanReason.length < 4) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى كتابة سبب واضح لطلب الإلغاء (4 أحرف على الأقل)."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _serviceTaskActionState.value = NetworkResult.Loading
+            when (val res = servicesRepository.requestServiceTaskCancellation(task.id, task.serviceType, cleanReason)) {
                 is NetworkResult.Success -> {
                     loadClientServiceRequests()
                     _serviceTaskActionState.value = NetworkResult.Success(Unit, res.message)
@@ -804,6 +909,7 @@ class ClientViewModel(
                 roofType = roofType
             )
             if (res is NetworkResult.Success) {
+                _selectedEngineerForRequest.value = null
                 loadClientServiceRequests()
             }
             _installationSubmitState.value = res
@@ -860,6 +966,7 @@ class ClientViewModel(
                 priority = priority
             )
             if (res is NetworkResult.Success) {
+                _selectedEngineerForRequest.value = null
                 loadClientServiceRequests()
             }
             _maintenanceSubmitState.value = res

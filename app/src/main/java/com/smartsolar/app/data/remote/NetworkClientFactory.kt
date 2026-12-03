@@ -651,7 +651,7 @@ class NetworkClientFactory(
                             dataVal is Map<*, *> && !path.endsWith(PhpEndpointContract.FILE_AUTH) -> {
                                 val entityKeys = setOf(
                                     "product", "order", "engineer",
-                                    "installation", "maintenance", "task",
+                                    "installation", "maintenance", "task", "request",
                                     "design", "rating"
                                 )
                                 if (dataVal.size == 1) {
@@ -665,14 +665,14 @@ class NetworkClientFactory(
                             }
                             dataVal == null -> {
                                 val listKeys = listOf(
-                                    "products", "orders", "engineers",
+                                    "products", "orders", "vendor_orders", "seller_orders", "engineers",
                                     "installations", "maintenance", "tasks", "requests",
-                                    "designs", "solar_designs", "ratings", "notifications", "items"
+                                    "designs", "solar_designs", "ratings", "notifications", "items", "rows", "list"
                                 )
                                 val foundListKey = listKeys.firstOrNull { mutableObj[it] is List<*> }
                                 val entityKeys = setOf(
                                     "product", "order", "engineer",
-                                    "installation", "maintenance", "task",
+                                    "installation", "maintenance", "task", "request",
                                     "design", "rating"
                                 )
                                 val foundEntityKey = entityKeys.firstOrNull { mutableObj[it] is Map<*, *> }

@@ -2,6 +2,7 @@ package com.smartsolar.app.data.repository
 
 import android.content.Context
 import android.net.Uri
+import com.smartsolar.app.data.remote.CancellationRequestDto
 import com.smartsolar.app.data.remote.CreateOrderItemRequestDto
 import com.smartsolar.app.data.remote.CreateOrderRequestDto
 import com.smartsolar.app.data.remote.GenericActionRequestDto
@@ -12,13 +13,16 @@ import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.remote.OrderDto
 import com.smartsolar.app.data.remote.PhpEndpointContract
 import com.smartsolar.app.data.remote.ProductDto
+import com.smartsolar.app.data.remote.StatusHistoryEntryDto
 import com.smartsolar.app.data.remote.UpdateOrderRequestDto
+import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.CartItem
 import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.OrderItem
 import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
+import com.smartsolar.app.domain.model.StatusHistoryEntry
 import com.smartsolar.app.domain.model.VendorDashboardStats
 import okhttp3.MultipartBody
 
@@ -156,21 +160,142 @@ class CatalogRepository(
     }
 
     suspend fun fetchOrders(role: String): NetworkResult<Pair<List<Order>, Double?>> {
+        val primary = fetchOrdersRaw(role)
+        val shouldFallbackToSessionRole = when (primary) {
+            is NetworkResult.Success -> primary.data.first.isEmpty()
+            is NetworkResult.Error -> !isFatalSessionOrNetworkError(primary)
+            NetworkResult.Loading -> false
+        }
+        if (shouldFallbackToSessionRole && role.isNotBlank()) {
+            val fallback = fetchOrdersRaw(null)
+            if (fallback is NetworkResult.Success &&
+                (fallback.data.first.isNotEmpty() || primary !is NetworkResult.Success)
+            ) {
+                return fallback
+            }
+        }
+        return primary
+    }
+
+    private suspend fun fetchOrdersRaw(role: String?): NetworkResult<Pair<List<Order>, Double?>> {
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
             api.getOrders(role = role)
         }
         return when (result) {
             is NetworkResult.Success -> {
                 val resp = result.data
-                if (!resp.isOperationSuccess()) {
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else if (!resp.isOperationSuccess()) {
                     NetworkResult.Error(
                         type = NetworkErrorType.SERVER_ERROR,
                         arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تحميل قائمة الطلبات." },
                         phpEndpoint = PhpEndpointContract.FILE_ORDERS
                     )
                 } else {
-                    val list = (resp.data?.orders ?: resp.data?.items.orEmpty()).map { it.toDomain() }
+                    val rawOrders = resp.data?.orders
+                        ?: resp.data?.sellerOrders
+                        ?: resp.data?.vendorOrders
+                        ?: resp.data?.items
+                        ?: resp.data?.rows
+                        ?: emptyList()
+                    val list = rawOrders.map { it.toDomain() }
                     NetworkResult.Success(list to resp.data?.totalSales)
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun updateOrderStatus(orderId: Long, newStatus: OrderStatus): NetworkResult<Order> {
+        val primary = performOrderStatusUpdate(
+            orderId = orderId,
+            action = PhpEndpointContract.ACTION_UPDATE_STATUS,
+            apiStatus = newStatus.apiValue,
+            targetStatus = newStatus
+        )
+        if (primary is NetworkResult.Success || (primary is NetworkResult.Error && isFatalSessionOrNetworkError(primary))) {
+            return primary
+        }
+        if (newStatus == OrderStatus.DELIVERED) {
+            val completedFallback = performOrderStatusUpdate(
+                orderId = orderId,
+                action = PhpEndpointContract.ACTION_UPDATE_STATUS,
+                apiStatus = "completed",
+                targetStatus = OrderStatus.DELIVERED
+            )
+            if (completedFallback is NetworkResult.Success) {
+                return completedFallback
+            }
+        }
+        if (newStatus == OrderStatus.CANCELLED &&
+            primary is NetworkResult.Error &&
+            isUnsupportedActionText("${primary.arabicMessage} ${primary.technicalDetail}")
+        ) {
+            val cancelFallback = performOrderStatusUpdate(
+                orderId = orderId,
+                action = PhpEndpointContract.ACTION_CANCEL,
+                apiStatus = OrderStatus.CANCELLED.apiValue,
+                targetStatus = OrderStatus.CANCELLED
+            )
+            if (cancelFallback is NetworkResult.Success) {
+                return cancelFallback
+            }
+        }
+        return primary
+    }
+
+    private suspend fun performOrderStatusUpdate(
+        orderId: Long,
+        action: String,
+        apiStatus: String,
+        targetStatus: OrderStatus
+    ): NetworkResult<Order> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.updateOrderStatus(
+                request = com.smartsolar.app.data.remote.UpdateTaskStatusRequestDto(
+                    action = action,
+                    id = orderId,
+                    status = apiStatus,
+                    engineerNotes = ""
+                ),
+                actionQuery = action,
+                idQuery = orderId
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تحديث حالة الطلب." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else {
+                    val updated = resp.data?.takeIf { it.id > 0L }?.toDomain()
+                        ?: Order(
+                            id = orderId,
+                            orderNumber = "#$orderId",
+                            totalAmount = 0.0,
+                            status = targetStatus,
+                            createdAt = ""
+                        )
+                    NetworkResult.Success(
+                        updated,
+                        resp.resolvedMessage().ifBlank { "تم تحديث حالة الطلب إلى ${targetStatus.arabicLabel}." }
+                    )
                 }
             }
             is NetworkResult.Error -> result
@@ -225,47 +350,123 @@ class CatalogRepository(
         }
     }
 
-    suspend fun deleteOrder(orderId: Long): NetworkResult<Unit> {
+    suspend fun requestOrderCancellation(orderId: Long, reason: String): NetworkResult<Order> {
+        val cleanReason = reason.trim()
+        if (cleanReason.length < 4) {
+            return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "يرجى كتابة سبب واضح لطلب الإلغاء.",
+                phpEndpoint = PhpEndpointContract.FILE_ORDERS,
+                needsPhpConfirmation = false
+            )
+        }
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
-            api.deleteOrder(GenericActionRequestDto(action = "delete", id = orderId))
+            api.requestOrderCancellation(
+                request = CancellationRequestDto(id = orderId, cancellationReason = cleanReason),
+                idQuery = orderId
+            )
         }
         return when (result) {
             is NetworkResult.Success -> {
-                if (result.data.isOperationSuccess()) {
-                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف الطلب بنجاح." })
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر إرسال طلب الإلغاء إلى الإدارة." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
                 } else {
-                    val msg = result.data.resolvedMessage()
-                    if (isUnsupportedActionText(msg)) {
-                        cancelOrderFallback(orderId)
-                    } else {
-                        NetworkResult.Error(
-                            type = NetworkErrorType.SERVER_ERROR,
-                            arabicMessage = msg.ifBlank { "تعذر حذف الطلب." },
-                            phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    val updated = resp.data?.takeIf { it.id > 0L }?.toDomain()
+                        ?: Order(
+                            id = orderId,
+                            orderNumber = "#$orderId",
+                            totalAmount = 0.0,
+                            status = OrderStatus.PENDING,
+                            createdAt = "",
+                            cancellationStatus = CancellationRequestStatus.PENDING,
+                            cancellationReason = cleanReason
                         )
-                    }
+                    NetworkResult.Success(
+                        updated,
+                        resp.resolvedMessage().ifBlank { "تم إرسال طلب إلغاء الشراء إلى الإدارة للمراجعة." }
+                    )
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteOrder(orderId: Long): NetworkResult<Unit> {
+        val deleteError = when (
+            val deleteRes = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+                api.deleteOrder(
+                    request = GenericActionRequestDto(action = PhpEndpointContract.ACTION_DELETE, id = orderId),
+                    actionQuery = PhpEndpointContract.ACTION_DELETE,
+                    idQuery = orderId
+                )
+            }
+        ) {
+            is NetworkResult.Success -> {
+                if (deleteRes.data.isOperationSuccess()) {
+                    return NetworkResult.Success(Unit, deleteRes.data.resolvedMessage().ifBlank { "تم حذف الطلب بنجاح." })
+                }
+                NetworkResult.Error(
+                    type = NetworkErrorType.SERVER_ERROR,
+                    arabicMessage = deleteRes.data.resolvedMessage().ifBlank { "تعذر حذف الطلب." },
+                    phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                )
+            }
+            is NetworkResult.Error -> {
+                if (isFatalSessionOrNetworkError(deleteRes)) return deleteRes
+                deleteRes
+            }
+            NetworkResult.Loading -> return NetworkResult.Loading
+        }
+
+        val cancelRes = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.deleteOrder(
+                request = GenericActionRequestDto(action = PhpEndpointContract.ACTION_CANCEL, id = orderId),
+                actionQuery = PhpEndpointContract.ACTION_CANCEL,
+                idQuery = orderId
+            )
+        }
+        when (cancelRes) {
+            is NetworkResult.Success -> {
+                if (cancelRes.data.isOperationSuccess()) {
+                    return NetworkResult.Success(Unit, cancelRes.data.resolvedMessage().ifBlank { "تم إلغاء الطلب بنجاح." })
                 }
             }
             is NetworkResult.Error -> {
-                if (isUnsupportedActionText("${result.arabicMessage} ${result.technicalDetail}")) {
-                    cancelOrderFallback(orderId)
-                } else {
-                    result
-                }
+                if (isFatalSessionOrNetworkError(cancelRes)) return cancelRes
             }
-            NetworkResult.Loading -> NetworkResult.Loading
+            NetworkResult.Loading -> return NetworkResult.Loading
+        }
+
+        val statusFallback = cancelOrderFallback(orderId)
+        if (statusFallback is NetworkResult.Success) {
+            return statusFallback
+        }
+        return if (statusFallback is NetworkResult.Error &&
+            !isUnsupportedActionText("${statusFallback.arabicMessage} ${statusFallback.technicalDetail}")
+        ) {
+            statusFallback
+        } else {
+            deleteError
         }
     }
 
     private suspend fun cancelOrderFallback(orderId: Long): NetworkResult<Unit> {
         val fallback = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
             api.updateOrderStatus(
-                com.smartsolar.app.data.remote.UpdateTaskStatusRequestDto(
+                request = com.smartsolar.app.data.remote.UpdateTaskStatusRequestDto(
                     action = PhpEndpointContract.ACTION_UPDATE_STATUS,
                     id = orderId,
                     status = OrderStatus.CANCELLED.apiValue,
                     engineerNotes = ""
-                )
+                ),
+                actionQuery = PhpEndpointContract.ACTION_UPDATE_STATUS,
+                idQuery = orderId
             )
         }
         return when (fallback) {
@@ -285,14 +486,30 @@ class CatalogRepository(
         }
     }
 
+    private fun isFatalSessionOrNetworkError(error: NetworkResult.Error): Boolean {
+        return error.type == NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED ||
+            error.type == NetworkErrorType.SERVER_URL_NOT_CONFIGURED ||
+            error.type == NetworkErrorType.NO_INTERNET ||
+            error.type == NetworkErrorType.TIMEOUT ||
+            error.type == NetworkErrorType.SSL_OR_SECURITY_ERROR ||
+            error.type == NetworkErrorType.HTTP_NOT_FOUND
+    }
+
     private fun isUnsupportedActionText(raw: String): Boolean {
         val normalized = raw.trim().lowercase()
         return normalized.contains("غير مدعوم") ||
             normalized.contains("إجراء غير") ||
+            normalized.contains("غير صالح") ||
+            normalized.contains("غير معروف") ||
+            normalized.contains("غير مسموح") ||
+            normalized.contains("غير متاح") ||
+            normalized.contains("لا يدعم") ||
             normalized.contains("unsupported") ||
-            normalized.contains("invalid action") ||
-            normalized.contains("unknown action") ||
-            normalized.contains("not allowed")
+            normalized.contains("invalid") ||
+            normalized.contains("unknown") ||
+            normalized.contains("not allowed") ||
+            normalized.contains("not supported") ||
+            normalized.contains("method")
     }
 
     suspend fun saveVendorProduct(
@@ -411,6 +628,18 @@ class CatalogRepository(
         )
     }
 
+    private fun StatusHistoryEntryDto.toDomain(): StatusHistoryEntry {
+        return StatusHistoryEntry(
+            status = status.orEmpty(),
+            label = label.orEmpty(),
+            timestamp = timestamp?.takeIf { it.isNotBlank() }
+                ?: updatedAt?.takeIf { it.isNotBlank() }
+                ?: createdAt.orEmpty(),
+            note = note?.takeIf { it.isNotBlank() } ?: notes.orEmpty(),
+            updatedBy = updatedBy.orEmpty()
+        )
+    }
+
     private suspend fun OrderDto.toDomain(): Order {
         return Order(
             id = id,
@@ -424,6 +653,18 @@ class CatalogRepository(
             sellerTotal = sellerTotal,
             status = OrderStatus.fromApi(status),
             createdAt = createdAt.orEmpty(),
+            updatedAt = updatedAt.orEmpty(),
+            reviewedAt = reviewedAt?.takeIf { it.isNotBlank() } ?: confirmedAt.orEmpty(),
+            processingAt = processingAt.orEmpty(),
+            shippedAt = shippedAt.orEmpty(),
+            deliveredAt = deliveredAt.orEmpty(),
+            statusHistory = (statusHistory ?: timeline).orEmpty().map { it.toDomain() },
+            cancellationStatus = CancellationRequestStatus.fromApi(cancellationStatus),
+            cancellationReason = cancellationReason.orEmpty(),
+            cancellationAdminNote = cancellationAdminNote?.takeIf { it.isNotBlank() }
+                ?: cancellationDecisionNote.orEmpty(),
+            cancellationRequestedAt = cancellationRequestedAt.orEmpty(),
+            cancellationDecidedAt = cancellationDecidedAt.orEmpty(),
             items = items.orEmpty().map { item ->
                 val price = item.unitPrice ?: item.price ?: 0.0
                 OrderItem(

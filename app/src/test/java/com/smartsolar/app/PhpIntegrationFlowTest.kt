@@ -566,7 +566,7 @@ class PhpIntegrationFlowTest {
         val delInst = container.servicesRepository.deleteInstallationRequest(instTask.id)
         assertTrue(delInst is NetworkResult.Success)
 
-        // 4. Order edit & delete
+        // 4. Order seller fetch, status update, edit & delete
         storedOrders.add(
             JSONObject()
                 .put("id", 901)
@@ -576,6 +576,14 @@ class PhpIntegrationFlowTest {
                 .put("total_amount", 150000.0)
                 .put("status", "pending")
         )
+        val sellerOrders = container.catalogRepository.fetchOrders("seller")
+        assertTrue(sellerOrders is NetworkResult.Success)
+        assertEquals(1, (sellerOrders as NetworkResult.Success).data.first.size)
+
+        val ordStatus = container.catalogRepository.updateOrderStatus(901L, com.smartsolar.app.domain.model.OrderStatus.SHIPPED)
+        assertTrue(ordStatus is NetworkResult.Success)
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.SHIPPED, (ordStatus as NetworkResult.Success).data.status)
+
         val ordUpdate = container.catalogRepository.updateOrder(901L, "صنعاء - السبعين", "777999888", "مساءً", emptyList())
         assertTrue(ordUpdate is NetworkResult.Success)
         val ordDel = container.catalogRepository.deleteOrder(901L)
@@ -607,7 +615,7 @@ class PhpIntegrationFlowTest {
                 handleAuth(query, contentType, rawBody, cookieId)
             }
             path.endsWith("products.php") -> handleProducts(query, contentType, rawBody, cookieId)
-            path.endsWith("orders.php") -> handleOrders(method, rawBody)
+            path.endsWith("orders.php") -> handleOrders(method, query, rawBody)
             path.endsWith("engineers.php") -> handleEngineers(method, query, rawBody)
             path.endsWith("installations.php") -> handleInstallations(method, contentType, rawBody)
             path.endsWith("maintenance.php") -> handleMaintenance(method, contentType, rawBody)
@@ -850,10 +858,13 @@ class PhpIntegrationFlowTest {
         }
     }
 
-    private fun handleOrders(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleOrders(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
         if (method == "GET") {
+            val role = Regex("(?:^|&)role=([^&]+)").find(query)?.groupValues?.get(1).orEmpty()
             val arr = JSONArray()
-            storedOrders.forEach { arr.put(it) }
+            if (role == "seller" || role == "customer" || role.isBlank()) {
+                storedOrders.forEach { arr.put(it) }
+            }
             return Triple(200, JSONObject().put("ok", true).put("data", arr), null)
         }
         val body = JSONObject(rawBody.ifBlank { "{}" })
@@ -868,7 +879,13 @@ class PhpIntegrationFlowTest {
                 existing.put("notes", body.optString("notes", existing.optString("notes")))
                 Triple(200, JSONObject().put("ok", true).put("message", "تم تحديث الطلب").put("data", existing), null)
             }
-            "delete" -> {
+            "update_status" -> {
+                val existing = storedOrders.firstOrNull { it.optLong("id") == id }
+                    ?: return Triple(404, JSONObject().put("ok", false).put("message", "الطلب غير موجود"), null)
+                existing.put("status", body.optString("status", existing.optString("status")))
+                Triple(200, JSONObject().put("ok", true).put("message", "تم تحديث حالة الطلب").put("data", existing), null)
+            }
+            "delete", "cancel" -> {
                 storedOrders.removeAll { it.optLong("id") == id }
                 Triple(200, JSONObject().put("ok", true).put("message", "تم حذف الطلب").put("data", true), null)
             }

@@ -25,13 +25,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.AssignmentTurnedIn
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Engineering
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +72,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.smartsolar.app.data.remote.NetworkResult
+import com.smartsolar.app.domain.model.CancellationRequestStatus
+import com.smartsolar.app.domain.model.EngineerAvailability
+import com.smartsolar.app.domain.model.EngineerProfile
 import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.ServiceTask
@@ -74,6 +83,7 @@ import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserRole
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
+import com.smartsolar.app.ui.components.CancellationStatusBanner
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.EngineerAvailabilityBadge
 import com.smartsolar.app.ui.components.ErrorStateView
@@ -84,17 +94,23 @@ import com.smartsolar.app.ui.components.OrderStatusBadge
 import com.smartsolar.app.ui.components.SingleImagePickerField
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.SolarDatePickerField
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.components.TaskStatusBadge
+import com.smartsolar.app.ui.components.TrackingTimelineView
 import com.smartsolar.app.ui.components.YemeniCitySelectorField
 import com.smartsolar.app.ui.theme.SolarAmberAccent
+import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBlueInfo
+import com.smartsolar.app.ui.theme.SolarBlueSoft
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
 import com.smartsolar.app.ui.theme.SolarRedError
+import com.smartsolar.app.ui.theme.SolarRedSoft
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
@@ -112,15 +128,18 @@ fun ClientOrdersScreen(
     val orderActionState by clientViewModel.orderActionState.collectAsState()
     val serviceTasksState by clientViewModel.serviceTasksState.collectAsState()
     val serviceTaskActionState by clientViewModel.serviceTaskActionState.collectAsState()
+    val taskDetailForEdit by clientViewModel.taskDetailForEdit.collectAsState()
+    val engineersState by clientViewModel.engineersState.collectAsState()
     val ratingSubmitState by clientViewModel.ratingSubmitState.collectAsState()
     val locallyRatedKeys by clientViewModel.locallyRatedServiceKeys.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Orders, 1 = Services
     var inspectedOrder by remember { mutableStateOf<Order?>(null) }
     var editingOrder by remember { mutableStateOf<Order?>(null) }
-    var deletingOrder by remember { mutableStateOf<Order?>(null) }
+    var cancellingOrder by remember { mutableStateOf<Order?>(null) }
+    var trackedTask by remember { mutableStateOf<ServiceTask?>(null) }
     var editingTask by remember { mutableStateOf<ServiceTask?>(null) }
-    var deletingTask by remember { mutableStateOf<ServiceTask?>(null) }
+    var cancellingTask by remember { mutableStateOf<ServiceTask?>(null) }
     var ratingTargetTask by remember { mutableStateOf<ServiceTask?>(null) }
 
     LaunchedEffect(session.isAuthenticated) {
@@ -133,14 +152,15 @@ fun ClientOrdersScreen(
     LaunchedEffect(orderActionState) {
         if (orderActionState is NetworkResult.Success) {
             editingOrder = null
-            deletingOrder = null
+            cancellingOrder = null
         }
     }
 
     LaunchedEffect(serviceTaskActionState) {
         if (serviceTaskActionState is NetworkResult.Success) {
             editingTask = null
-            deletingTask = null
+            cancellingTask = null
+            clientViewModel.clearTaskDetailForEdit()
         }
     }
 
@@ -226,7 +246,7 @@ fun ClientOrdersScreen(
                         if (state.data.isEmpty()) {
                             EmptyStateView(
                                 title = "لا توجد طلبات شراء",
-                                subtitle = "ستظهر هنا جميع طلباتك للمنتجات وتفاصيل حالتها."
+                                subtitle = "ستظهر هنا جميع طلباتك للمنتجات وتفاصيل مراحل التجهيز والتوصيل."
                             )
                         } else {
                             LazyColumn(
@@ -241,9 +261,9 @@ fun ClientOrdersScreen(
                                             clientViewModel.clearOrderActionState()
                                             editingOrder = order
                                         },
-                                        onDelete = {
+                                        onRequestCancel = {
                                             clientViewModel.clearOrderActionState()
-                                            deletingOrder = order
+                                            cancellingOrder = order
                                         }
                                     )
                                 }
@@ -288,13 +308,18 @@ fun ClientOrdersScreen(
                                     ClientServiceTaskCard(
                                         task = task,
                                         alreadyRated = alreadyRated,
+                                        onTrack = {
+                                            trackedTask = task
+                                        },
                                         onEdit = {
                                             clientViewModel.clearServiceTaskActionState()
+                                            clientViewModel.loadServiceTaskForEdit(task)
+                                            clientViewModel.loadEngineers(EngineerAvailability.AVAILABLE)
                                             editingTask = task
                                         },
-                                        onDelete = {
+                                        onRequestCancel = {
                                             clientViewModel.clearServiceTaskActionState()
-                                            deletingTask = task
+                                            cancellingTask = task
                                         },
                                         onRateEngineer = {
                                             clientViewModel.clearRatingSubmitState()
@@ -311,22 +336,30 @@ fun ClientOrdersScreen(
     }
 
     inspectedOrder?.let { order ->
+        val freshOrder = (ordersState as? NetworkResult.Success)?.data?.firstOrNull { it.id == order.id } ?: order
         AlertDialog(
             onDismissRequest = { inspectedOrder = null },
-            title = { Text("تفاصيل الطلب ${order.orderNumber}") },
+            title = { Text("متابعة وتفاصيل الطلب ${freshOrder.orderNumber}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OrderStatusBadge(order.status)
-                    Text("التاريخ: ${order.createdAt.ifBlank { "-" }}")
-                    Text("العنوان: ${order.shippingAddress.ifBlank { "-" }}")
-                    if (order.clientPhone.isNotBlank()) {
-                        Text("الهاتف: ${order.clientPhone}")
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OrderStatusBadge(freshOrder.status)
+                    val createdFmt = YemenLocaleUtils.formatServerDateTime(freshOrder.createdAt)
+                    if (createdFmt.isNotBlank()) {
+                        Text("تاريخ إنشاء الطلب: $createdFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                     }
-                    if (order.notes.isNotBlank()) {
-                        Text("ملاحظات: ${order.notes}")
+                    Text("العنوان: ${freshOrder.shippingAddress.ifBlank { "-" }}")
+                    if (freshOrder.clientPhone.isNotBlank()) {
+                        Text("الهاتف: ${freshOrder.clientPhone}")
+                    }
+                    if (freshOrder.notes.isNotBlank()) {
+                        Text("ملاحظات: ${freshOrder.notes}")
                     }
                     HorizontalDivider(color = SolarBorderLight)
-                    order.items.forEach { item ->
+                    Text("المنتجات المطلوبة:", style = MaterialTheme.typography.titleSmall)
+                    freshOrder.items.forEach { item ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -337,15 +370,34 @@ fun ClientOrdersScreen(
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     Text(
-                        "الإجمالي: ${YemenLocaleUtils.formatYer(order.totalAmount)}",
+                        "الإجمالي: ${YemenLocaleUtils.formatYer(freshOrder.totalAmount)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
+                    )
+                    HorizontalDivider(color = SolarBorderLight)
+                    Text("مراحل متابعة الطلب", style = MaterialTheme.typography.titleSmall)
+                    TrackingTimelineView(
+                        steps = freshOrder.buildTrackingSteps(),
+                        cancellationStatus = freshOrder.cancellationStatus,
+                        cancellationReason = freshOrder.cancellationReason,
+                        cancellationAdminNote = freshOrder.cancellationAdminNote,
+                        cancellationRequestedAt = freshOrder.cancellationRequestedAt,
+                        cancellationDecidedAt = freshOrder.cancellationDecidedAt
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { inspectedOrder = null }) { Text("إغلاق") }
             }
+        )
+    }
+
+    trackedTask?.let { task ->
+        val freshTask = (serviceTasksState as? NetworkResult.Success)?.data
+            ?.firstOrNull { it.id == task.id && it.serviceType == task.serviceType } ?: task
+        ServiceTrackingDialog(
+            task = freshTask,
+            onDismiss = { trackedTask = null }
         )
     }
 
@@ -363,28 +415,34 @@ fun ClientOrdersScreen(
         )
     }
 
-    deletingOrder?.let { order ->
-        ConfirmDeleteDialog(
-            title = "حذف طلب الشراء",
-            message = "هل أنت متأكد من حذف الطلب رقم ${order.orderNumber}؟",
+    cancellingOrder?.let { order ->
+        RequestCancellationDialog(
+            title = "طلب إلغاء طلب الشراء",
+            subtitle = "سيُرسل طلب إلغاء الطلب رقم ${order.orderNumber} إلى إدارة النظام للمراجعة والاعتماد دون حذف السجل.",
             isLoading = orderActionState is NetworkResult.Loading,
             errorText = (orderActionState as? NetworkResult.Error)?.arabicMessage,
-            onConfirm = { clientViewModel.deleteClientOrder(order.id) },
+            onConfirm = { reason -> clientViewModel.requestOrderCancellation(order, reason) },
             onDismiss = {
                 clientViewModel.clearOrderActionState()
-                deletingOrder = null
+                cancellingOrder = null
             }
         )
     }
 
     editingTask?.let { task ->
+        val detailedTask = (taskDetailForEdit as? NetworkResult.Success)?.data
+            ?.takeIf { it.id == task.id && it.serviceType == task.serviceType } ?: task
+        val availableEngineers = (engineersState as? NetworkResult.Success)?.data
+            ?.filter { it.availability == EngineerAvailability.AVAILABLE }
+            .orEmpty()
         EditServiceTaskDialog(
-            task = task,
+            task = detailedTask,
             defaultPhone = session.phone,
+            availableEngineers = availableEngineers,
             actionState = serviceTaskActionState,
-            onSave = { loc, sys, issue, desc, date, imgUri, phone, roofType, priority ->
+            onSave = { loc, sys, issue, desc, date, imgUri, phone, roofType, priority, preferredEngineerId ->
                 clientViewModel.updateServiceTask(
-                    task = task,
+                    task = detailedTask,
                     location = loc,
                     systemDetails = sys,
                     issueType = issue,
@@ -393,26 +451,28 @@ fun ClientOrdersScreen(
                     newImageUri = imgUri,
                     phone = phone,
                     roofType = roofType,
-                    priority = priority
+                    priority = priority,
+                    preferredEngineerId = preferredEngineerId
                 )
             },
             onDismiss = {
                 clientViewModel.clearServiceTaskActionState()
+                clientViewModel.clearTaskDetailForEdit()
                 editingTask = null
             }
         )
     }
 
-    deletingTask?.let { task ->
-        ConfirmDeleteDialog(
-            title = "حذف طلب ${task.serviceType.arabicLabel}",
-            message = "هل أنت متأكد من حذف الطلب (${task.requestNumber})؟",
+    cancellingTask?.let { task ->
+        RequestCancellationDialog(
+            title = "طلب إلغاء ${task.serviceType.arabicLabel}",
+            subtitle = "سيُرسل طلب الإلغاء للطلب (${task.requestNumber}) إلى إدارة النظام للمراجعة والبت فيه، مع الاحتفاظ بالسجل.",
             isLoading = serviceTaskActionState is NetworkResult.Loading,
             errorText = (serviceTaskActionState as? NetworkResult.Error)?.arabicMessage,
-            onConfirm = { clientViewModel.deleteServiceTask(task) },
+            onConfirm = { reason -> clientViewModel.requestServiceTaskCancellation(task, reason) },
             onDismiss = {
                 clientViewModel.clearServiceTaskActionState()
-                deletingTask = null
+                cancellingTask = null
             }
         )
     }
@@ -437,10 +497,14 @@ private fun ClientOrderCard(
     order: Order,
     onInspect: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onRequestCancel: () -> Unit
 ) {
-    val canEdit = order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED
-    val canDelete = order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED
+    val canEdit = order.status != OrderStatus.DELIVERED &&
+        order.status != OrderStatus.CANCELLED &&
+        order.cancellationStatus != CancellationRequestStatus.PENDING &&
+        order.cancellationStatus != CancellationRequestStatus.APPROVED
+    val canCancel = order.canRequestCancellation
+
     SolarCard(
         modifier = Modifier.fillMaxWidth(),
         onClick = onInspect
@@ -470,42 +534,60 @@ private fun ClientOrderCard(
                     color = SolarTextSecondary
                 )
             }
-            if (order.createdAt.isNotBlank()) {
+            val createdFmt = YemenLocaleUtils.formatServerDateTime(order.createdAt)
+            if (createdFmt.isNotBlank()) {
                 Text(
-                    text = "التاريخ: ${order.createdAt}",
+                    text = "تاريخ الإنشاء: $createdFmt",
                     style = MaterialTheme.typography.labelSmall,
                     color = SolarTextSecondary
                 )
             }
-            if (canEdit || canDelete) {
-                HorizontalDivider(color = SolarBorderLight)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (order.cancellationStatus != CancellationRequestStatus.NONE) {
+                CancellationStatusBanner(
+                    status = order.cancellationStatus,
+                    reason = order.cancellationReason,
+                    adminNote = order.cancellationAdminNote,
+                    requestedAt = order.cancellationRequestedAt,
+                    decidedAt = order.cancellationDecidedAt
+                )
+            }
+            HorizontalDivider(color = SolarBorderLight)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onInspect,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("track_order_button_${order.id}")
                 ) {
-                    if (canEdit) {
-                        OutlinedButton(
-                            onClick = onEdit,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("edit_order_button_${order.id}")
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("تعديل")
-                        }
+                    Icon(Icons.Default.Timeline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("متابعة")
+                }
+                if (canEdit) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_order_button_${order.id}")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("تعديل")
                     }
-                    if (canDelete) {
-                        OutlinedButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("delete_order_button_${order.id}")
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, tint = SolarRedError, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("حذف", color = SolarRedError)
-                        }
+                }
+                if (canCancel) {
+                    OutlinedButton(
+                        onClick = onRequestCancel,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cancel_order_button_${order.id}")
+                    ) {
+                        Icon(Icons.Default.Cancel, contentDescription = null, tint = SolarRedError, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("طلب إلغاء", color = SolarRedError)
                     }
                 }
             }
@@ -517,14 +599,18 @@ private fun ClientOrderCard(
 private fun ClientServiceTaskCard(
     task: ServiceTask,
     alreadyRated: Boolean,
+    onTrack: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit,
+    onRequestCancel: () -> Unit,
     onRateEngineer: () -> Unit
 ) {
-    val canEdit = task.status != TaskStatus.COMPLETED && task.status != TaskStatus.CANCELLED
-    val canDelete = task.status != TaskStatus.COMPLETED && task.status != TaskStatus.CANCELLED
+    val canEdit = task.canEditByClient
+    val canCancel = task.canRequestCancellation
 
-    SolarCard(modifier = Modifier.fillMaxWidth()) {
+    SolarCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onTrack
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -535,7 +621,21 @@ private fun ClientServiceTaskCard(
                 TaskStatusBadge(task.status)
             }
             if (task.engineerName.isNotBlank()) {
-                Text("المهندس: ${task.engineerName}", style = MaterialTheme.typography.bodySmall, color = SolarGreenDark)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("المهندس المعين: ${task.engineerName}", style = MaterialTheme.typography.bodySmall, color = SolarGreenDark)
+                    if (task.autoAssigned) {
+                        StatusPill("تعيين تلقائي", SolarBlueSoft, SolarBlueInfo)
+                    }
+                }
+            } else if (task.isAwaitingEngineerAssignment) {
+                StatusPill(
+                    label = "بانتظار تعيين مهندس متاح",
+                    background = SolarAmberSoft,
+                    foreground = SolarAmberAccent
+                )
             }
             if (task.systemDetails.isNotBlank()) {
                 Text("المنظومة: ${task.systemDetails}", style = MaterialTheme.typography.bodySmall, color = SolarTextPrimary)
@@ -547,7 +647,15 @@ private fun ClientServiceTaskCard(
                 Text("الموقع: ${task.location}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
             }
             if (task.description.isNotBlank()) {
-                Text(task.description, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                Text(task.description, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary, maxLines = 3)
+            }
+            val createdFmt = YemenLocaleUtils.formatServerDateTime(task.createdAt)
+            if (createdFmt.isNotBlank()) {
+                Text("تاريخ الإنشاء: $createdFmt", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
+            }
+            val prefFmt = YemenLocaleUtils.formatPreferredDate(task.requestedDate)
+            if (prefFmt.isNotBlank()) {
+                Text("التاريخ المفضل: $prefFmt", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
             }
             if (task.imageUrl.isNotBlank()) {
                 SolarNetworkImage(
@@ -562,41 +670,58 @@ private fun ClientServiceTaskCard(
             }
             if (task.technicalReport.isNotBlank()) {
                 Text(
-                    "التقرير الفني: ${task.technicalReport}",
+                    "ملاحظات المهندس / التقرير الفني: ${task.technicalReport}",
                     style = MaterialTheme.typography.bodySmall,
                     color = SolarTextPrimary
                 )
             }
+            if (task.cancellationStatus != CancellationRequestStatus.NONE) {
+                CancellationStatusBanner(
+                    status = task.cancellationStatus,
+                    reason = task.cancellationReason,
+                    adminNote = task.cancellationAdminNote,
+                    requestedAt = task.cancellationRequestedAt,
+                    decidedAt = task.cancellationDecidedAt
+                )
+            }
 
-            if (canEdit || canDelete) {
-                HorizontalDivider(color = SolarBorderLight)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            HorizontalDivider(color = SolarBorderLight)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onTrack,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("track_service_task_button_${task.id}")
                 ) {
-                    if (canEdit) {
-                        OutlinedButton(
-                            onClick = onEdit,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("edit_service_task_button_${task.id}")
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("تعديل")
-                        }
+                    Icon(Icons.Default.Timeline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("متابعة")
+                }
+                if (canEdit) {
+                    OutlinedButton(
+                        onClick = onEdit,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("edit_service_task_button_${task.id}")
+                    ) {
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("تعديل")
                     }
-                    if (canDelete) {
-                        OutlinedButton(
-                            onClick = onDelete,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("delete_service_task_button_${task.id}")
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, tint = SolarRedError, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("حذف", color = SolarRedError)
-                        }
+                }
+                if (canCancel) {
+                    OutlinedButton(
+                        onClick = onRequestCancel,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("cancel_service_task_button_${task.id}")
+                    ) {
+                        Icon(Icons.Default.Cancel, contentDescription = null, tint = SolarRedError, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("طلب إلغاء", color = SolarRedError)
                     }
                 }
             }
@@ -622,6 +747,67 @@ private fun ClientServiceTaskCard(
             }
         }
     }
+}
+
+@Composable
+private fun ServiceTrackingDialog(
+    task: ServiceTask,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("متابعة ${task.serviceType.arabicLabel} (${task.requestNumber})") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TaskStatusBadge(task.status)
+                if (task.engineerName.isNotBlank()) {
+                    Text(
+                        text = buildString {
+                            append("المهندس المعين: ")
+                            append(task.engineerName)
+                            if (task.autoAssigned) append(" (تعيين تلقائي)")
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SolarGreenDark,
+                        fontWeight = FontWeight.Medium
+                    )
+                } else if (task.isAwaitingEngineerAssignment) {
+                    Text(
+                        text = "الحالة: بانتظار توفر مهندس متاح للتعيين التلقائي.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SolarAmberAccent
+                    )
+                }
+                val createdFmt = YemenLocaleUtils.formatServerDateTime(task.createdAt)
+                if (createdFmt.isNotBlank()) {
+                    Text("تاريخ إنشاء الطلب: $createdFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                }
+                val prefFmt = YemenLocaleUtils.formatPreferredDate(task.requestedDate)
+                if (prefFmt.isNotBlank()) {
+                    Text("التاريخ المفضل للزيارة: $prefFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                }
+                if (task.technicalReport.isNotBlank()) {
+                    Text("ملاحظات المهندس / التقرير الفني: ${task.technicalReport}", style = MaterialTheme.typography.bodySmall, color = SolarTextPrimary)
+                }
+                HorizontalDivider(color = SolarBorderLight)
+                Text("مراحل تنفيذ الخدمة", style = MaterialTheme.typography.titleSmall)
+                TrackingTimelineView(
+                    steps = task.buildTrackingSteps(),
+                    cancellationStatus = task.cancellationStatus,
+                    cancellationReason = task.cancellationReason,
+                    cancellationAdminNote = task.cancellationAdminNote,
+                    cancellationRequestedAt = task.cancellationRequestedAt,
+                    cancellationDecidedAt = task.cancellationDecidedAt
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("إغلاق") }
+        }
+    )
 }
 
 @Composable
@@ -690,24 +876,57 @@ private fun EditOrderDialog(
 private fun EditServiceTaskDialog(
     task: ServiceTask,
     defaultPhone: String,
+    availableEngineers: List<EngineerProfile>,
     actionState: NetworkResult<Unit>?,
-    onSave: (String, String, String, String, String, Uri?, String, String, String) -> Unit,
+    onSave: (String, String, String, String, String, Uri?, String, String, String, Long?) -> Unit,
     onDismiss: () -> Unit
 ) {
     val roofTypes = listOf("مسطح خرساني", "سقف مائل", "هنجر / صاج", "أرضي")
     val priorities = listOf("low" to "منخفضة", "medium" to "متوسطة", "high" to "عاجلة")
+    val isMaintenance = task.serviceType == ServiceType.MAINTENANCE
+
+    val (initialSys, initialFault) = remember(task.id, task.systemDetails, task.description) {
+        if (!isMaintenance) {
+            task.systemDetails to task.description
+        } else {
+            val rawDesc = task.description.trim()
+            if (rawDesc.startsWith("النظام:")) {
+                val firstLineEnd = rawDesc.indexOf('\n')
+                if (firstLineEnd > 0) {
+                    val parsedSys = rawDesc.substring("النظام:".length, firstLineEnd).trim()
+                    val parsedFault = rawDesc.substring(firstLineEnd + 1).trim()
+                    (task.systemDetails.ifBlank { parsedSys }) to parsedFault
+                } else {
+                    val parsedSys = rawDesc.removePrefix("النظام:").trim()
+                    (task.systemDetails.ifBlank { parsedSys }) to ""
+                }
+            } else {
+                task.systemDetails to rawDesc
+            }
+        }
+    }
 
     var location by rememberSaveable(task.id) { mutableStateOf(task.location) }
     var phone by rememberSaveable(task.id) { mutableStateOf(task.clientPhone?.takeIf { it.isNotBlank() } ?: defaultPhone) }
-    var systemDetails by rememberSaveable(task.id) { mutableStateOf(task.systemDetails) }
+    var systemDetails by rememberSaveable(task.id) { mutableStateOf(initialSys) }
     var roofType by rememberSaveable(task.id) { mutableStateOf(task.roofType.ifBlank { roofTypes.first() }) }
     var issueType by rememberSaveable(task.id) { mutableStateOf(task.issueType) }
     var priority by rememberSaveable(task.id) { mutableStateOf(task.priority.ifBlank { "medium" }) }
-    var description by rememberSaveable(task.id) { mutableStateOf(task.description) }
+    var description by rememberSaveable(task.id) { mutableStateOf(initialFault) }
     var requestedDate by rememberSaveable(task.id) { mutableStateOf(task.requestedDate) }
+    var selectedEngineerId by rememberSaveable(task.id) { mutableStateOf(task.preferredEngineerId ?: task.engineerId) }
     var newImageUri by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(task.location, task.systemDetails, task.description, task.requestedDate, task.preferredEngineerId, task.engineerId, task.clientPhone) {
+        if (location.isBlank() && task.location.isNotBlank()) location = task.location
+        if (phone.isBlank() && !task.clientPhone.isNullOrBlank()) phone = task.clientPhone
+        if (systemDetails.isBlank() && initialSys.isNotBlank()) systemDetails = initialSys
+        if (description.isBlank() && initialFault.isNotBlank()) description = initialFault
+        if (requestedDate.isBlank() && task.requestedDate.isNotBlank()) requestedDate = task.requestedDate
+        if (selectedEngineerId == null) selectedEngineerId = task.preferredEngineerId ?: task.engineerId
+    }
+
     val isLoading = actionState is NetworkResult.Loading
-    val isMaintenance = task.serviceType == ServiceType.MAINTENANCE
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -723,17 +942,17 @@ private fun EditServiceTaskDialog(
                 OutlinedTextField(
                     value = systemDetails,
                     onValueChange = { systemDetails = it },
-                    label = { Text("تفاصيل المنظومة") },
+                    label = { Text(if (isMaintenance) "تفاصيل النظام (اختياري)" else "تفاصيل المنظومة") },
                     modifier = Modifier.fillMaxWidth().testTag("edit_task_system_input")
                 )
                 if (isMaintenance) {
                     OutlinedTextField(
                         value = issueType,
                         onValueChange = { issueType = it },
-                        label = { Text("نوع المشكلة") },
+                        label = { Text("عنوان المشكلة") },
                         modifier = Modifier.fillMaxWidth().testTag("edit_task_issue_input")
                     )
-                    Text("الأولوية", style = MaterialTheme.typography.labelLarge)
+                    Text("درجة الأولوية", style = MaterialTheme.typography.labelLarge)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -742,7 +961,11 @@ private fun EditServiceTaskDialog(
                             FilterChip(
                                 selected = priority == apiVal,
                                 onClick = { priority = apiVal },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SolarGreenPrimary,
+                                    selectedLabelColor = SolarWhite
+                                )
                             )
                         }
                     }
@@ -756,7 +979,11 @@ private fun EditServiceTaskDialog(
                             FilterChip(
                                 selected = roofType == option,
                                 onClick = { roofType = option },
-                                label = { Text(option) }
+                                label = { Text(option) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SolarGreenPrimary,
+                                    selectedLabelColor = SolarWhite
+                                )
                             )
                         }
                     }
@@ -764,14 +991,14 @@ private fun EditServiceTaskDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text(if (isMaintenance) "تفاصيل العطل" else "وصف الطلب") },
+                    label = { Text(if (isMaintenance) "وصف المشكلة والأعراض" else "الملاحظات ووصف الطلب") },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("edit_task_desc_input")
                 )
                 OutlinedTextField(
                     value = location,
                     onValueChange = { location = it },
-                    label = { Text("الموقع") },
+                    label = { Text("العنوان / الموقع") },
                     modifier = Modifier.fillMaxWidth().testTag("edit_task_location_input")
                 )
                 OutlinedTextField(
@@ -782,14 +1009,52 @@ private fun EditServiceTaskDialog(
                     modifier = Modifier.fillMaxWidth().testTag("edit_task_phone_input")
                 )
                 if (!isMaintenance) {
-                    OutlinedTextField(
-                        value = requestedDate,
-                        onValueChange = { requestedDate = it },
-                        label = { Text("التاريخ المفضل") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("edit_task_date_input")
+                    SolarDatePickerField(
+                        selectedDateIso = requestedDate,
+                        onDateSelected = { requestedDate = it },
+                        label = "التاريخ المطلوب",
+                        testTag = "edit_task_date_input"
                     )
                 }
+
+                Text("المهندس المفضل", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedEngineerId == null,
+                        onClick = { selectedEngineerId = null },
+                        label = { Text("تعيين تلقائي عادل") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SolarGreenPrimary,
+                            selectedLabelColor = SolarWhite
+                        )
+                    )
+                    if (task.engineerId != null && task.engineerId > 0L && availableEngineers.none { it.id == task.engineerId }) {
+                        FilterChip(
+                            selected = selectedEngineerId == task.engineerId,
+                            onClick = { selectedEngineerId = task.engineerId },
+                            label = { Text(task.engineerName.ifBlank { "المهندس الحالي" }) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SolarGreenPrimary,
+                                selectedLabelColor = SolarWhite
+                            )
+                        )
+                    }
+                    availableEngineers.forEach { eng ->
+                        FilterChip(
+                            selected = selectedEngineerId == eng.id,
+                            onClick = { selectedEngineerId = eng.id },
+                            label = { Text(eng.fullName) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SolarGreenPrimary,
+                                selectedLabelColor = SolarWhite
+                            )
+                        )
+                    }
+                }
+
                 SingleImagePickerField(
                     label = if (isMaintenance) "تغيير / إضافة صورة للعطل" else "تغيير / إضافة صورة لموقع التركيب",
                     selectedUri = newImageUri,
@@ -800,7 +1065,20 @@ private fun EditServiceTaskDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(location, systemDetails, issueType, description, requestedDate, newImageUri, phone, roofType, priority) },
+                onClick = {
+                    onSave(
+                        location,
+                        systemDetails,
+                        issueType,
+                        description,
+                        requestedDate,
+                        newImageUri,
+                        phone,
+                        roofType,
+                        priority,
+                        selectedEngineerId
+                    )
+                },
                 enabled = !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
                 modifier = Modifier.testTag("edit_task_save_button")
@@ -815,20 +1093,30 @@ private fun EditServiceTaskDialog(
 }
 
 @Composable
-private fun ConfirmDeleteDialog(
+private fun RequestCancellationDialog(
     title: String,
-    message: String,
+    subtitle: String,
     isLoading: Boolean,
     errorText: String?,
-    onConfirm: () -> Unit,
+    onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var reason by rememberSaveable(title) { mutableStateOf("") }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(message)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text("سبب الإلغاء") },
+                    placeholder = { Text("اكتب سبب طلب الإلغاء بوضوح...") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth().testTag("cancel_reason_input")
+                )
                 if (!errorText.isNullOrBlank()) {
                     InlineResultBanner(errorText, isSuccess = false)
                 }
@@ -836,16 +1124,16 @@ private fun ConfirmDeleteDialog(
         },
         confirmButton = {
             Button(
-                onClick = onConfirm,
+                onClick = { onConfirm(reason) },
                 enabled = !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
-                modifier = Modifier.testTag("confirm_delete_button")
+                modifier = Modifier.testTag("confirm_cancel_request_button")
             ) {
-                Text(if (isLoading) "جاري الحذف..." else "تأكيد الحذف")
+                Text(if (isLoading) "جاري الإرسال..." else "إرسال طلب الإلغاء")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text("تراجع") }
         }
     )
 }
@@ -995,17 +1283,34 @@ fun NotificationsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.Top
                                     ) {
+                                        val notifKey = (notif.eventType.ifBlank { notif.type }).lowercase()
+                                        val notifIcon = when {
+                                            notif.isRead -> Icons.Default.MarkEmailRead
+                                            notifKey.contains("engineer") || notifKey.contains("assign") || notifKey.contains("accept") -> Icons.Default.Engineering
+                                            notifKey.contains("cancel") -> Icons.Default.Cancel
+                                            notifKey.contains("ship") || notifKey.contains("deliver") -> Icons.Default.LocalShipping
+                                            notifKey.contains("order") || notifKey.contains("process") -> Icons.Default.ShoppingBag
+                                            notifKey.contains("complet") -> Icons.Default.AssignmentTurnedIn
+                                            notifKey.contains("maint") || notifKey.contains("progress") -> Icons.Default.Build
+                                            else -> Icons.Default.NotificationsActive
+                                        }
+                                        val (iconBg, iconTint) = when {
+                                            notif.isRead -> SolarBackground to SolarTextSecondary
+                                            notifKey.contains("cancel_rejected") -> SolarRedSoft to SolarRedError
+                                            notifKey.contains("cancel") -> SolarAmberSoft to SolarAmberAccent
+                                            else -> SolarGreenLight to SolarGreenDark
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .size(40.dp)
                                                 .clip(CircleShape)
-                                                .background(if (notif.isRead) SolarBackground else SolarGreenLight),
+                                                .background(iconBg),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = if (notif.isRead) Icons.Default.MarkEmailRead else Icons.Default.NotificationsActive,
+                                                imageVector = notifIcon,
                                                 contentDescription = null,
-                                                tint = if (notif.isRead) SolarTextSecondary else SolarGreenDark
+                                                tint = iconTint
                                             )
                                         }
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -1025,9 +1330,10 @@ fun NotificationsScreen(
                                             }
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(notif.message, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
-                                            if (notif.createdAt.isNotBlank()) {
+                                            val formattedNotifDate = YemenLocaleUtils.formatServerDateTime(notif.createdAt)
+                                            if (formattedNotifDate.isNotBlank()) {
                                                 Spacer(modifier = Modifier.height(4.dp))
-                                                Text(notif.createdAt, style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
+                                                Text(formattedNotifDate, style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
                                             }
                                         }
                                     }

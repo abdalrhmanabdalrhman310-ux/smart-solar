@@ -425,4 +425,149 @@ class PhpApiParsingTest {
             assertTrue("Expected success for $raw", parsedAny?.isOperationSuccess() == true)
         }
     }
+
+    @Test
+    fun `maps all five vendor order statuses and normalizes seller_orders and rows wrappers`() {
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.PENDING, com.smartsolar.app.domain.model.OrderStatus.fromApi("pending"))
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.PROCESSING, com.smartsolar.app.domain.model.OrderStatus.fromApi("processing"))
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.SHIPPED, com.smartsolar.app.domain.model.OrderStatus.fromApi("shipped"))
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.DELIVERED, com.smartsolar.app.domain.model.OrderStatus.fromApi("delivered"))
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.DELIVERED, com.smartsolar.app.domain.model.OrderStatus.fromApi("completed"))
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.CANCELLED, com.smartsolar.app.domain.model.OrderStatus.fromApi("cancelled"))
+
+        val sellerOrdersRaw = """{"ok":true,"seller_orders":[{"id":"51","order_number":"ORD-51","customer_name":"سعيد","seller_total":"95000","status":"shipped"}],"total_sales":"95000"}"""
+        val normalizedOrders = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/orders.php", sellerOrdersRaw)
+        val parsedOrders = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.OrdersPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.OrdersPayloadDto::class.java)
+        ).fromJson(normalizedOrders)
+        assertEquals(1, parsedOrders?.data?.sellerOrders?.size)
+        assertEquals("shipped", parsedOrders?.data?.sellerOrders?.firstOrNull()?.status)
+        assertEquals(95000.0, parsedOrders?.data?.totalSales ?: 0.0, 0.01)
+
+        val rowsTaskRaw = """{"ok":true,"rows":[{"id":"61","engineer_id":"0","preferred_engineer_id":"10","address":"إب","status":"assigned"}]}"""
+        val normalizedTasks = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/installations.php", rowsTaskRaw)
+        val parsedTasks = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTasksPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTasksPayloadDto::class.java)
+        ).fromJson(normalizedTasks)
+        val taskDto = parsedTasks?.data?.rows?.firstOrNull()
+        assertNotNull(taskDto)
+        val resolvedEngId = listOfNotNull(taskDto?.engineerId, taskDto?.assignedEngineerId, taskDto?.preferredEngineerId).firstOrNull { it > 0L }
+        assertEquals(10L, resolvedEngId)
+    }
+
+    @Test
+    fun `yemen locale utils formats server datetimes and converts date picker UTC millis safely`() {
+        assertEquals("2026/12/03 • 02:35 م", YemenLocaleUtils.formatServerDateTime("2026-12-03 14:35:10"))
+        assertEquals("2026/12/03 • 09:05 ص", YemenLocaleUtils.formatServerDateTime("2026-12-03 09:05:00"))
+        assertEquals("2026/12/03", YemenLocaleUtils.formatServerDateTime("2026-12-03"))
+        assertEquals("2026/12/15", YemenLocaleUtils.formatPreferredDate("٢٠٢٦-١٢-١٥"))
+
+        val millis = YemenLocaleUtils.parseIsoDateToUtcMillis("2026-12-20")
+        assertNotNull(millis)
+        assertEquals("2026-12-20", YemenLocaleUtils.formatUtcMillisToIsoDate(millis!!))
+    }
+
+    @Test
+    fun `parses auto_assign awaiting_assignment cancellation metadata and notification event types`() {
+        val awaitingJson = """
+            {
+              "ok": true,
+              "data": {
+                "request": {
+                  "id": "81",
+                  "request_number": "INS-81",
+                  "status": "awaiting_assignment",
+                  "assignment_mode": "auto",
+                  "assignment_status": "awaiting_assignment",
+                  "auto_assigned": "0",
+                  "cancellation_status": "pending",
+                  "cancellation_reason": "تأجيل موعد التركيب",
+                  "cancellation_requested_at": "2026-12-03 11:00:00",
+                  "created_at": "2026-12-03 10:00:00",
+                  "status_history": [
+                    {"status": "pending", "label": "تم إرسال الطلب", "timestamp": "2026-12-03 10:00:00", "updated_by": "العميل"}
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val normalized = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/installations.php", awaitingJson)
+        val parsed = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTaskDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTaskDto::class.java)
+        ).fromJson(normalized)
+
+        val dto = parsed?.data
+        assertNotNull(dto)
+        assertEquals(81L, dto?.id)
+        assertEquals("auto", dto?.assignmentMode)
+        assertEquals("awaiting_assignment", dto?.assignmentStatus)
+        assertEquals("pending", dto?.cancellationStatus)
+        assertEquals("تأجيل موعد التركيب", dto?.cancellationReason)
+        assertEquals(1, dto?.statusHistory?.size)
+
+        val notifRaw = """
+            {"ok":true,"data":[{"id":"33","title":"تعيين مهندس","message":"تم تعيين م. عادل تلقائياً","type":"service","event_type":"engineer_assigned","reference_type":"installation","reference_id":"81","is_read":"0","created_at":"2026-12-03 10:05:00"}]}
+        """.trimIndent()
+        val notifNorm = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/notifications.php", notifRaw)
+        val notifParsed = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.NotificationsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.NotificationsPayloadDto::class.java)
+        ).fromJson(notifNorm)
+        val notif = notifParsed?.data?.items?.firstOrNull()
+        assertNotNull(notif)
+        assertEquals("engineer_assigned", notif?.eventType)
+        assertEquals("installation", notif?.referenceType)
+        assertEquals(81L, notif?.referenceId)
+    }
+
+    @Test
+    fun `service task and order tracking builders strictly reflect server progression without faking unreached stages`() {
+        val awaitingTask = com.smartsolar.app.domain.model.ServiceTask(
+            id = 81L,
+            requestNumber = "INS-81",
+            serviceType = com.smartsolar.app.domain.model.ServiceType.INSTALLATION,
+            status = com.smartsolar.app.domain.model.TaskStatus.AWAITING_ASSIGNMENT,
+            assignmentStatus = "awaiting_assignment",
+            createdAt = "2026-12-03 10:00:00"
+        )
+        val serviceSteps = awaitingTask.buildTrackingSteps()
+        assertEquals(6, serviceSteps.size)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, serviceSteps[0].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, serviceSteps[1].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.WAITING, serviceSteps[2].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[3].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[4].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[5].state)
+        assertTrue(awaitingTask.canEditByClient)
+        assertTrue(awaitingTask.canRequestCancellation)
+
+        val completedTask = awaitingTask.copy(
+            status = com.smartsolar.app.domain.model.TaskStatus.COMPLETED,
+            engineerId = 10L,
+            engineerName = "م. عادل",
+            technicalReport = "تم التركيب والاختبار بنجاح"
+        )
+        assertFalse(completedTask.canEditByClient)
+        assertFalse(completedTask.canRequestCancellation)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, completedTask.buildTrackingSteps().last().state)
+
+        val confirmedOrder = com.smartsolar.app.domain.model.Order(
+            id = 55L,
+            orderNumber = "ORD-55",
+            totalAmount = 120000.0,
+            status = com.smartsolar.app.domain.model.OrderStatus.CONFIRMED,
+            createdAt = "2026-12-03 09:00:00",
+            reviewedAt = "2026-12-03 09:30:00"
+        )
+        val orderSteps = confirmedOrder.buildTrackingSteps()
+        assertEquals(5, orderSteps.size)
+        assertEquals("تم استلام الطلب", orderSteps[0].title)
+        assertEquals("تمت مراجعة الطلب", orderSteps[1].title)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, orderSteps[0].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.CURRENT, orderSteps[1].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[2].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[3].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[4].state)
+        assertTrue(confirmedOrder.canRequestCancellation)
+    }
 }

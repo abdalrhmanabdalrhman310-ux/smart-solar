@@ -1251,9 +1251,10 @@ fun OrderSummaryCard(order: Order, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = SolarTextSecondary
             )
-            if (order.createdAt.isNotBlank()) {
+            val createdDisplay = YemenLocaleUtils.formatServerDateTime(order.createdAt)
+            if (createdDisplay.isNotBlank()) {
                 Text(
-                    text = "التاريخ: ${order.createdAt}",
+                    text = "التاريخ: $createdDisplay",
                     style = MaterialTheme.typography.bodySmall,
                     color = SolarTextSecondary
                 )

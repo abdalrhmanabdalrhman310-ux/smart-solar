@@ -148,7 +148,8 @@ interface SolarApiService {
     @POST(PhpEndpointContract.FILE_PRODUCTS)
     suspend fun deleteVendorProduct(
         @Body request: GenericActionRequestDto,
-        @Query("action") actionQuery: String = "delete"
+        @Query("action") actionQuery: String = "delete",
+        @Query("id") idQuery: Long? = request.id
     ): ApiBaseResponse<Any>
 
     // 4. orders.php
@@ -172,13 +173,22 @@ interface SolarApiService {
     @POST(PhpEndpointContract.FILE_ORDERS)
     suspend fun deleteOrder(
         @Body request: GenericActionRequestDto,
-        @Query("action") actionQuery: String = "delete"
+        @Query("action") actionQuery: String = "delete",
+        @Query("id") idQuery: Long? = request.id
     ): ApiBaseResponse<Any>
 
     @POST(PhpEndpointContract.FILE_ORDERS)
     suspend fun updateOrderStatus(
         @Body request: UpdateTaskStatusRequestDto,
-        @Query("action") actionQuery: String = request.action
+        @Query("action") actionQuery: String = request.action,
+        @Query("id") idQuery: Long? = request.id
+    ): ApiBaseResponse<OrderDto>
+
+    @POST(PhpEndpointContract.FILE_ORDERS)
+    suspend fun requestOrderCancellation(
+        @Body request: CancellationRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REQUEST_CANCEL,
+        @Query("id") idQuery: Long = request.id
     ): ApiBaseResponse<OrderDto>
 
     // 5. solar_designs.php
@@ -194,7 +204,8 @@ interface SolarApiService {
     @POST(PhpEndpointContract.FILE_SOLAR_DESIGNS)
     suspend fun deleteSolarDesign(
         @Body request: GenericActionRequestDto,
-        @Query("action") actionQuery: String = "delete"
+        @Query("action") actionQuery: String = "delete",
+        @Query("id") idQuery: Long? = request.id
     ): ApiBaseResponse<Any>
 
     // 6. engineers.php
@@ -214,6 +225,12 @@ interface SolarApiService {
     suspend fun getInstallations(
         @Query("role") role: String? = null
     ): ApiBaseResponse<ServiceTasksPayloadDto>
+
+    @GET(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun getInstallationDetail(
+        @Query("action") action: String = PhpEndpointContract.ACTION_DETAIL,
+        @Query("id") id: Long
+    ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_INSTALLATIONS)
     suspend fun createInstallation(
@@ -236,6 +253,8 @@ interface SolarApiService {
         @Part("requested_date") requestedDate: RequestBody,
         @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
+        @Part("auto_assign") autoAssign: RequestBody,
+        @Part("assignment_mode") assignmentMode: RequestBody,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
 
@@ -261,14 +280,24 @@ interface SolarApiService {
         @Part("requested_date") requestedDate: RequestBody,
         @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
+        @Part("auto_assign") autoAssign: RequestBody,
+        @Part("assignment_mode") assignmentMode: RequestBody,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_INSTALLATIONS)
     suspend fun deleteInstallation(
         @Body request: GenericActionRequestDto,
-        @Query("action") actionQuery: String = "delete"
+        @Query("action") actionQuery: String = "delete",
+        @Query("id") idQuery: Long? = request.id
     ): ApiBaseResponse<Any>
+
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun requestInstallationCancellation(
+        @Body request: CancellationRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REQUEST_CANCEL,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_INSTALLATIONS)
     suspend fun updateInstallationTask(
@@ -281,6 +310,12 @@ interface SolarApiService {
     suspend fun getMaintenanceRequests(
         @Query("role") role: String? = null
     ): ApiBaseResponse<ServiceTasksPayloadDto>
+
+    @GET(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun getMaintenanceDetail(
+        @Query("action") action: String = PhpEndpointContract.ACTION_DETAIL,
+        @Query("id") id: Long
+    ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
     suspend fun createMaintenance(
@@ -300,6 +335,8 @@ interface SolarApiService {
         @Part("priority") priority: RequestBody,
         @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
+        @Part("auto_assign") autoAssign: RequestBody,
+        @Part("assignment_mode") assignmentMode: RequestBody,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
 
@@ -322,14 +359,24 @@ interface SolarApiService {
         @Part("priority") priority: RequestBody,
         @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
+        @Part("auto_assign") autoAssign: RequestBody,
+        @Part("assignment_mode") assignmentMode: RequestBody,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
     suspend fun deleteMaintenance(
         @Body request: GenericActionRequestDto,
-        @Query("action") actionQuery: String = "delete"
+        @Query("action") actionQuery: String = "delete",
+        @Query("id") idQuery: Long? = request.id
     ): ApiBaseResponse<Any>
+
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun requestMaintenanceCancellation(
+        @Body request: CancellationRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REQUEST_CANCEL,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
     suspend fun updateMaintenanceTask(
