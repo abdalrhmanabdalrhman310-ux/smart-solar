@@ -186,8 +186,8 @@ fun ServerSettingsScreen(
                                 .testTag("server_timeout_input")
                         )
 
-                        if (savedMessage != null) {
-                            InlineResultBanner(message = savedMessage!!, isSuccess = true)
+                        savedMessage?.let { msg ->
+                            InlineResultBanner(message = msg, isSuccess = true)
                         }
 
                         when (val state = testState) {
@@ -206,8 +206,9 @@ fun ServerSettingsScreen(
                                 val serverCurrency = state.settings?.currency?.trim()?.uppercase().orEmpty()
                                 val summary = buildString {
                                     append(state.message)
-                                    if (!state.settings?.siteName.isNullOrBlank()) {
-                                        append(" • ${state.settings?.siteName}")
+                                    val siteName = state.settings?.siteName?.trim()
+                                    if (!siteName.isNullOrBlank()) {
+                                        append(" • $siteName")
                                     }
                                     if (serverCurrency.isNotBlank()) {
                                         append(" (العملة: $serverCurrency)")

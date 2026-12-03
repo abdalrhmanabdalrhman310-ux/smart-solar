@@ -526,10 +526,12 @@ class PhpIntegrationFlowTest {
         val engVm = EngineerViewModel(container.servicesRepository, container.sessionPreferences)
         engVm.loadAssignedTasks(currentUserId = 101L, currentEngineerId = 0L, currentEmail = "adel@solar.test")
         var attempts = 0
-        while (engVm.tasksState.value is NetworkResult.Loading && attempts < 50) {
-            kotlinx.coroutines.delay(20)
+        while (engVm.tasksState.value is NetworkResult.Loading && attempts < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25)
             attempts++
         }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         val engTasksRes = engVm.tasksState.value
         assertTrue("Expected engineer tasks loaded, got $engTasksRes", engTasksRes is NetworkResult.Success)
         val engTasks = (engTasksRes as NetworkResult.Success).data
@@ -537,10 +539,12 @@ class PhpIntegrationFlowTest {
 
         engVm.updateAvailability(EngineerAvailability.UNAVAILABLE)
         attempts = 0
-        while (engVm.availabilityUpdateResult.value is NetworkResult.Loading && attempts < 50) {
-            kotlinx.coroutines.delay(20)
+        while (engVm.availabilityUpdateResult.value is NetworkResult.Loading && attempts < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25)
             attempts++
         }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(EngineerAvailability.UNAVAILABLE, engVm.availabilityState.value)
 
         // Completing a task via EngineerViewModel sends action=update_status (never action=complete)
@@ -553,10 +557,12 @@ class PhpIntegrationFlowTest {
             currentEmail = "adel@solar.test"
         )
         attempts = 0
-        while (engVm.taskActionResult.value is NetworkResult.Loading && attempts < 50) {
-            kotlinx.coroutines.delay(20)
+        while (engVm.taskActionResult.value is NetworkResult.Loading && attempts < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25)
             attempts++
         }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue(engVm.taskActionResult.value is NetworkResult.Success)
         assertEquals(TaskStatus.COMPLETED, (engVm.taskActionResult.value as NetworkResult.Success).data.status)
 

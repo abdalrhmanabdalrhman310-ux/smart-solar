@@ -432,8 +432,8 @@ fun EngineersScreen(
         }
     }
 
-    if (showProfileSheet && inspectedEngineer != null) {
-        val eng = inspectedEngineer!!
+    if (showProfileSheet) {
+        inspectedEngineer?.let { eng ->
         ModalBottomSheet(
             onDismissRequest = { showProfileSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -587,6 +587,7 @@ fun EngineersScreen(
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
+        }
         }
     }
 }

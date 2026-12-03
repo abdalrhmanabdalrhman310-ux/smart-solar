@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.Assignment
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -113,7 +113,7 @@ fun SmartSolarRoot(container: AppContainer) {
             BottomNavItem(Routes.CLIENT_HOME, "الرئيسية", Icons.Default.Home, "nav_client_home"),
             BottomNavItem(Routes.CLIENT_PRODUCTS, "المنتجات", Icons.Default.ShoppingBag, "nav_client_products"),
             BottomNavItem(Routes.CLIENT_CALCULATOR, "الحاسبة", Icons.Default.Calculate, "nav_client_calc"),
-            BottomNavItem(Routes.CLIENT_ORDERS, "طلباتي", Icons.Default.ReceiptLong, "nav_client_orders"),
+            BottomNavItem(Routes.CLIENT_ORDERS, "طلباتي", Icons.AutoMirrored.Filled.ReceiptLong, "nav_client_orders"),
             BottomNavItem(Routes.CLIENT_PROFILE, "حسابي", Icons.Default.Person, "nav_client_profile")
         )
     }
@@ -121,7 +121,7 @@ fun SmartSolarRoot(container: AppContainer) {
     val engineerNavItems = remember {
         listOf(
             BottomNavItem(Routes.ENGINEER_HOME, "الرئيسية", Icons.Default.Home, "nav_eng_home"),
-            BottomNavItem(Routes.ENGINEER_TASKS, "المهام", Icons.Default.Assignment, "nav_eng_tasks"),
+            BottomNavItem(Routes.ENGINEER_TASKS, "المهام", Icons.AutoMirrored.Filled.Assignment, "nav_eng_tasks"),
             BottomNavItem(Routes.ENGINEER_RATINGS, "التقييمات", Icons.Default.Star, "nav_eng_ratings"),
             BottomNavItem(Routes.ENGINEER_PROFILE, "حسابي", Icons.Default.Person, "nav_eng_profile")
         )
@@ -131,7 +131,7 @@ fun SmartSolarRoot(container: AppContainer) {
         listOf(
             BottomNavItem(Routes.VENDOR_HOME, "الرئيسية", Icons.Default.Home, "nav_vendor_home"),
             BottomNavItem(Routes.VENDOR_PRODUCTS, "منتجاتي", Icons.Default.Inventory2, "nav_vendor_products"),
-            BottomNavItem(Routes.VENDOR_ORDERS, "الطلبات", Icons.Default.ReceiptLong, "nav_vendor_orders"),
+            BottomNavItem(Routes.VENDOR_ORDERS, "الطلبات", Icons.AutoMirrored.Filled.ReceiptLong, "nav_vendor_orders"),
             BottomNavItem(Routes.VENDOR_PROFILE, "حسابي", Icons.Default.Person, "nav_vendor_profile")
         )
     }

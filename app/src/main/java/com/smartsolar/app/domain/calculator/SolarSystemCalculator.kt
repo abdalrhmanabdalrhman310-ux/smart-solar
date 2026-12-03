@@ -54,7 +54,7 @@ object SolarSystemCalculator {
         val hasExplicitPeak = peakLoadWatts != null && peakLoadWatts > 0.0
         val effectivePeakWatts = when {
             safeDailyKwh <= 0.0 -> 0.0
-            hasExplicitPeak -> peakLoadWatts!!
+            peakLoadWatts != null && peakLoadWatts > 0.0 -> peakLoadWatts
             else -> max(500.0, ceil((dailyWh / 6.0) / 100.0) * 100.0)
         }
         return calculateCore(

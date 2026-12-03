@@ -936,8 +936,8 @@ fun CartScreen(
                 .padding(innerPadding)
                 .padding(16.dp)
         ) {
-            if (cartMessage != null) {
-                InlineResultBanner(message = cartMessage!!, isSuccess = false)
+            cartMessage?.let { msg ->
+                InlineResultBanner(message = msg, isSuccess = false)
                 Spacer(modifier = Modifier.height(10.dp))
             }
             if (stockCheckState is NetworkResult.Error) {

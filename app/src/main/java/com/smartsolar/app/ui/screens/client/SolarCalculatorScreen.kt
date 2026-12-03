@@ -27,8 +27,8 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -191,7 +191,7 @@ fun SolarCalculatorScreen(
                                 onClick = { clientViewModel.setCalculatorMode(CalculatorInputMode.APPLIANCES_BATCH) },
                                 label = { Text("إدخال الأجهزة دفعة واحدة") },
                                 leadingIcon = {
-                                    Icon(Icons.Default.ListAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 modifier = Modifier.testTag("calc_mode_batch"),
                                 colors = FilterChipDefaults.filterChipColors(
