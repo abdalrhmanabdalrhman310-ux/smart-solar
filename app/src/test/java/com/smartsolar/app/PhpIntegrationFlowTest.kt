@@ -9,6 +9,9 @@ import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.ApprovalStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
+import com.smartsolar.app.domain.model.Order
+import com.smartsolar.app.domain.model.OrderItem
+import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
@@ -16,6 +19,7 @@ import com.smartsolar.app.domain.model.SolarAssumptions
 import com.smartsolar.app.domain.model.SolarDesignResult
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserRole
+import com.smartsolar.app.ui.viewmodel.ClientViewModel
 import com.smartsolar.app.ui.viewmodel.EngineerViewModel
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -80,9 +84,12 @@ class PhpIntegrationFlowTest {
     private val storedDesigns = mutableListOf<JSONObject>()
     private val storedNotifications = mutableListOf<JSONObject>()
     private val storedProductRatings = mutableListOf<JSONObject>()
-    private val recordedRequests = mutableListOf<String>()
+    private val storedSellerRatings = mutableListOf<JSONObject>()
+    private val recordedRequests = java.util.concurrent.CopyOnWriteArrayList<String>()
     private var rejectArchiveOnOrders = false
     private var rejectUpdateOnServices = false
+    private var rejectInstallationsDetail = false
+    private var simulateInstallationsHtmlCode: Int? = null
     private var engineerAvailabilityOnServer = "available"
     private var nextUserId = 100L
     private var nextProductId = 500L
@@ -92,6 +99,9 @@ class PhpIntegrationFlowTest {
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
         container = AppContainer(app)
+        storedSellerRatings.clear()
+        rejectInstallationsDetail = false
+        simulateInstallationsHtmlCode = null
         runBlocking {
             container.sessionPreferences.clearSession()
             container.sessionPreferences.resetServerConfigToDefault()
@@ -109,8 +119,10 @@ class PhpIntegrationFlowTest {
     @After
     fun tearDown() {
         runBlocking {
-            container.sessionPreferences.clearSession()
-            container.sessionPreferences.resetServerConfigToDefault()
+            kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                container.sessionPreferences.clearSession()
+                container.sessionPreferences.resetServerConfigToDefault()
+            }
         }
         server.stop(0)
     }
@@ -277,7 +289,10 @@ class PhpIntegrationFlowTest {
             category = ProductCategory.SOLAR_PANELS,
             price = 85000.0,
             stock = 15,
-            imageUri = null
+            imageUri = null,
+            wattage = "580W",
+            warranty = "25 سنة",
+            status = "available"
         )
         assertTrue(createRes is NetworkResult.Success)
         val vendorProducts = container.catalogRepository.fetchProducts(mine = true)
@@ -286,6 +301,11 @@ class PhpIntegrationFlowTest {
         assertEquals(1, list.size)
         assertEquals(activeVendor.userId, list.first().vendorId)
         assertEquals("لوح شمسي 580 واط", list.first().name)
+        assertEquals("580W", list.first().wattage)
+        assertEquals("25 سنة", list.first().warranty)
+        assertEquals("available", list.first().status)
+        assertEquals(4.8, list.first().sellerRatingAvg, 0.01)
+        assertEquals(12, list.first().sellerRatingCount)
 
         // Verify search uses ?q= parameter
         val searched = container.catalogRepository.fetchProducts(searchQuery = "580")
@@ -594,7 +614,7 @@ class PhpIntegrationFlowTest {
         assertTrue(ordStatus is NetworkResult.Success)
         assertEquals(com.smartsolar.app.domain.model.OrderStatus.SHIPPED, (ordStatus as NetworkResult.Success).data.status)
 
-        val ordUpdate = container.catalogRepository.updateOrder(901L, "صنعاء - السبعين", "777999888", "مساءً", emptyList())
+        val ordUpdate = container.catalogRepository.updateOrder(901L, "صنعاء - السبعين", "مساءً")
         assertTrue(ordUpdate is NetworkResult.Success)
         val ordDel = container.catalogRepository.deleteOrder(901L)
         assertTrue(ordDel is NetworkResult.Success)
@@ -698,6 +718,239 @@ class PhpIntegrationFlowTest {
         assertTrue(storedNotifications.isEmpty())
     }
 
+    @Test
+    fun `handles installations HTML error, detail-before-edit flows, seller ratings, settings fields, and per-user local hide`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+
+        // 1. installations.php HTML error returns clean Arabic message without raw HTML tags (200 -> INVALID_SERVER_RESPONSE, 500 -> SERVER_ERROR)
+        simulateInstallationsHtmlCode = 200
+        val html200Res = container.servicesRepository.createInstallationRequest(
+            location = "صنعاء - حدة",
+            systemDetails = "5 kW",
+            description = "تركيب جديد",
+            requestedDate = "",
+            engineerId = null,
+            phone = "777123456"
+        )
+        assertTrue("Expected error for HTTP 200 HTML response, got $html200Res", html200Res is NetworkResult.Error)
+        val err200 = html200Res as NetworkResult.Error
+        assertEquals(NetworkErrorType.INVALID_SERVER_RESPONSE, err200.type)
+        assertFalse(err200.arabicMessage.contains("<br"))
+        assertFalse(err200.arabicMessage.contains("<b>"))
+
+        simulateInstallationsHtmlCode = 500
+        val html500Res = container.servicesRepository.createInstallationRequest(
+            location = "صنعاء - حدة",
+            systemDetails = "5 kW",
+            description = "تركيب جديد",
+            requestedDate = "",
+            engineerId = null,
+            phone = "777123456"
+        )
+        assertTrue("Expected error for HTTP 500 HTML response, got $html500Res", html500Res is NetworkResult.Error)
+        val err500 = html500Res as NetworkResult.Error
+        assertEquals(NetworkErrorType.SERVER_ERROR, err500.type)
+        assertFalse(err500.arabicMessage.contains("<br"))
+        assertFalse(err500.arabicMessage.contains("<b>"))
+        simulateInstallationsHtmlCode = null
+
+        // 2. settings.php parses all 12 platform settings fields
+        val connRes = container.servicesRepository.testServerConnection()
+        assertTrue("Expected settings connection success, got $connRes", connRes is NetworkResult.Success)
+        val settings = (connRes as NetworkResult.Success).data!!
+        assertEquals("Smart Solar Yemen", settings.siteName)
+        assertEquals("support@smartsolar.ye", settings.siteEmail)
+        assertEquals("777000111", settings.sitePhone)
+        assertEquals("صنعاء - شارع الزبيري", settings.siteAddress)
+        assertEquals(true, settings.requireEngineerApproval)
+        assertEquals(true, settings.requireVendorApproval)
+        assertEquals(false, settings.requireCommercialRegister)
+        assertEquals("YER", settings.currency)
+        assertEquals("uploads/logo.png", settings.logoUrl)
+        assertEquals("uploads/bg.jpg", settings.backgroundUrl)
+        assertEquals("uploads/dash.jpg", settings.dashboardBgUrl)
+        assertEquals("جميع الحقوق محفوظة لسمارت سولار", settings.footerText)
+
+        // 3. Detail-before-edit for service task (failure propagates Error; success pre-fills) + order detail + update
+        storedInstallations.add(
+            JSONObject()
+                .put("id", 750)
+                .put("address", "صنعاء - حدة شارع 14")
+                .put("system_capacity", "10 kW")
+                .put("roof_type", "هنجر معدني")
+                .put("phone", "777444555")
+                .put("preferred_date", "2026-12-25")
+                .put("notes", "ملاحظات التفصيل")
+                .put("status", "pending")
+        )
+        storedOrders.add(
+            JSONObject()
+                .put("id", 950)
+                .put("order_number", "ORD-950")
+                .put("seller_id", 201)
+                .put("seller_name", "متجر النخبة للطاقة")
+                .put("shipping_address", "صنعاء - التحرير القديم")
+                .put("phone", "777888999")
+                .put("notes", "التوصيل صباحاً")
+                .put("total_amount", 220000.0)
+                .put("status", "completed")
+                .put("can_rate", true)
+                .put("is_rated", false)
+        )
+        storedOrders.add(
+            JSONObject()
+                .put("id", 951)
+                .put("order_number", "ORD-951")
+                .put("seller_id", 201)
+                .put("seller_name", "متجر النخبة للطاقة")
+                .put("shipping_address", "عدن - خور مكسر")
+                .put("phone", "777000222")
+                .put("notes", "ملاحظة أصلية")
+                .put("total_amount", 95000.0)
+                .put("status", "pending")
+        )
+
+        val vmStore = androidx.lifecycle.ViewModelStore()
+        val clientVm = androidx.lifecycle.ViewModelProvider(
+            vmStore,
+            ClientViewModel.factory(container)
+        )[ClientViewModel::class.java]
+        try {
+            clientVm.bindClientUser(55L)
+
+            // Detail error propagates instead of blank fallback
+            rejectInstallationsDetail = true
+            clientVm.loadServiceTaskForEdit(
+                ServiceTask(id = 750L, requestNumber = "#750", serviceType = ServiceType.INSTALLATION, location = "", systemDetails = "", description = "")
+            )
+            var attempts = 0
+            while (clientVm.taskDetailForEdit.value is NetworkResult.Loading && attempts < 100) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue(clientVm.taskDetailForEdit.value is NetworkResult.Error)
+            rejectInstallationsDetail = false
+
+            // Detail success loads full fields
+            clientVm.loadServiceTaskForEdit(
+                ServiceTask(id = 750L, requestNumber = "#750", serviceType = ServiceType.INSTALLATION, location = "", systemDetails = "", description = "")
+            )
+            attempts = 0
+            while (clientVm.taskDetailForEdit.value is NetworkResult.Loading && attempts < 100) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue(clientVm.taskDetailForEdit.value is NetworkResult.Success)
+            val detailedTask = (clientVm.taskDetailForEdit.value as NetworkResult.Success).data
+            assertEquals("هنجر معدني", detailedTask.roofType)
+            assertEquals("2026-12-25", detailedTask.requestedDate)
+            assertEquals("ملاحظات التفصيل", detailedTask.description)
+
+            // Order detail + update
+            clientVm.loadOrderForEdit(951L)
+            attempts = 0
+            while (clientVm.orderDetailForEdit.value is NetworkResult.Loading && attempts < 100) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue(clientVm.orderDetailForEdit.value is NetworkResult.Success)
+            val detailedOrder = (clientVm.orderDetailForEdit.value as NetworkResult.Success).data
+            assertEquals("عدن - خور مكسر", detailedOrder.shippingAddress)
+            assertEquals("ملاحظة أصلية", detailedOrder.notes)
+
+            clientVm.updateClientOrder(detailedOrder, "عدن - المنصورة", "الاتصال قبل الوصول")
+            attempts = 0
+            while (clientVm.orderActionState.value == null || clientVm.orderActionState.value is NetworkResult.Loading) {
+                if (attempts >= 100) break
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue(clientVm.orderActionState.value is NetworkResult.Success)
+            assertTrue(recordedRequests.any { it.contains("orders.php") && it.contains("action=detail") && it.contains("id=951") })
+
+            // 4. Seller ratings: submit rate_seller + fetchSellerRatings
+            val completedOrder = Order(
+                id = 950L,
+                orderNumber = "ORD-950",
+                sellerId = 201L,
+                sellerName = "متجر النخبة للطاقة",
+                totalAmount = 220000.0,
+                status = OrderStatus.COMPLETED,
+                canRate = true,
+                isRated = false,
+                createdAt = "",
+                items = listOf(OrderItem(productId = 501L, productName = "لوح", sellerId = 201L, sellerName = "متجر النخبة للطاقة", quantity = 2, unitPrice = 110000.0))
+            )
+            clientVm.submitSellerRating(completedOrder, 5, "بائع ممتاز والتوصيل سريع")
+            attempts = 0
+            while (clientVm.sellerRatingSubmitState.value == null || clientVm.sellerRatingSubmitState.value is NetworkResult.Loading) {
+                if (attempts >= 100) break
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue("Expected seller rating success, got ${clientVm.sellerRatingSubmitState.value}", clientVm.sellerRatingSubmitState.value is NetworkResult.Success)
+            val fetchedSellerRatings = container.catalogRepository.fetchSellerRatings(201L)
+            assertTrue(fetchedSellerRatings is NetworkResult.Success)
+            val sellerSummary = (fetchedSellerRatings as NetworkResult.Success).data
+            assertEquals("متجر النخبة للطاقة", sellerSummary.sellerName)
+            assertEquals(1, sellerSummary.ratingsCount)
+            assertEquals(5.0, sellerSummary.averageRating, 0.01)
+            assertEquals("بائع ممتاز والتوصيل سريع", sellerSummary.ratings.first().comment)
+
+            // 5. Per-user local hide persistence without server DELETE
+            attempts = 0
+            while ((clientVm.ordersState.value is NetworkResult.Loading ||
+                    clientVm.notificationsState.value is NetworkResult.Loading) && attempts < 100
+            ) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            recordedRequests.clear()
+            val cancelledOrder = Order(
+                id = 952L,
+                orderNumber = "ORD-952",
+                totalAmount = 50000.0,
+                status = OrderStatus.CANCELLED,
+                createdAt = ""
+            )
+            val cancelledTask = ServiceTask(
+                id = 752L,
+                requestNumber = "#752",
+                serviceType = ServiceType.MAINTENANCE,
+                status = TaskStatus.CANCELLED,
+                location = "صنعاء",
+                systemDetails = "3 kW",
+                description = "ملغي"
+            )
+            clientVm.hideCancelledOrder(cancelledOrder, userId = 55L)
+            clientVm.hideCancelledServiceTask(cancelledTask, userId = 55L)
+            val expectedOrderKey = SessionPreferencesManager.hiddenOrderKey(952L)
+            val expectedTaskKey = SessionPreferencesManager.hiddenServiceKey("maintenance", 752L)
+            var user55Hidden = container.sessionPreferences.hiddenCancelledKeysFlow(55L).first()
+            attempts = 0
+            while ((expectedOrderKey !in user55Hidden || expectedTaskKey !in user55Hidden) && attempts < 100) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                user55Hidden = container.sessionPreferences.hiddenCancelledKeysFlow(55L).first()
+                attempts++
+            }
+            val user99Hidden = container.sessionPreferences.hiddenCancelledKeysFlow(99L).first()
+            assertTrue(expectedOrderKey in user55Hidden)
+            assertTrue(expectedTaskKey in user55Hidden)
+            assertTrue(user99Hidden.isEmpty())
+            assertTrue(recordedRequests.none { it.contains("orders.php") || it.contains("maintenance.php") })
+        } finally {
+            vmStore.clear()
+        }
+    }
+
     private fun handleApiRequest(exchange: HttpExchange) {
         val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
         val path = exchange.requestURI.path
@@ -707,6 +960,16 @@ class PhpIntegrationFlowTest {
         val contentType = exchange.requestHeaders.getFirst("Content-Type").orEmpty()
         val cookieId = parseSessionCookie(exchange.requestHeaders.getFirst("Cookie"))
 
+        val htmlCode = simulateInstallationsHtmlCode
+        if (path.endsWith("installations.php") && htmlCode != null) {
+            val html = "<br /><b>Fatal error</b>: Unknown error in installations.php"
+            val htmlBytes = html.toByteArray(StandardCharsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            exchange.sendResponseHeaders(htmlCode, htmlBytes.size.toLong())
+            exchange.responseBody.use { it.write(htmlBytes) }
+            return
+        }
+
         val (statusCode, jsonResponse, newCookieId) = when {
             path.endsWith("auth.php") -> {
                 authRequestCount.incrementAndGet()
@@ -715,12 +978,13 @@ class PhpIntegrationFlowTest {
             path.endsWith("products.php") -> handleProducts(query, contentType, rawBody, cookieId)
             path.endsWith("orders.php") -> handleOrders(method, query, rawBody)
             path.endsWith("engineers.php") -> handleEngineers(method, query, rawBody)
-            path.endsWith("installations.php") -> handleInstallations(method, contentType, rawBody)
-            path.endsWith("maintenance.php") -> handleMaintenance(method, contentType, rawBody)
+            path.endsWith("installations.php") -> handleInstallations(method, query, contentType, rawBody)
+            path.endsWith("maintenance.php") -> handleMaintenance(method, query, contentType, rawBody)
             path.endsWith("solar_designs.php") -> handleSolarDesigns(method, rawBody)
             path.endsWith("product_ratings.php") -> handleProductRatings(method, query, rawBody)
-            path.endsWith("ratings.php") -> handleRatings(method, rawBody)
+            path.endsWith("ratings.php") -> handleRatings(method, query, rawBody)
             path.endsWith("notifications.php") -> handleNotifications(method, rawBody)
+            path.endsWith("settings.php") -> handleSettings()
             else -> Triple(404, JSONObject().put("ok", false).put("message", "Not found"), null)
         }
 
@@ -933,11 +1197,18 @@ class PhpIntegrationFlowTest {
             val product = JSONObject()
                 .put("id", (++nextProductId).toString())
                 .put("vendor_id", user.id.toString())
+                .put("seller_id", user.id.toString())
+                .put("seller_name", user.name)
+                .put("seller_rating_avg", 4.8)
+                .put("seller_rating_count", 12)
                 .put("name", fields["name"] ?: "")
                 .put("description", fields["description"] ?: "")
                 .put("category", fields["category"] ?: "")
                 .put("price", fields["price"] ?: "0")
                 .put("stock", fields["stock"] ?: "0")
+                .put("wattage", fields["wattage"] ?: "")
+                .put("warranty", fields["warranty"] ?: "")
+                .put("status", fields["status"] ?: "available")
                 .put("is_featured", "1")
             products.add(product)
             Triple(200, JSONObject().put("ok", true).put("data", product), null)
@@ -960,6 +1231,13 @@ class PhpIntegrationFlowTest {
 
     private fun handleOrders(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
         if (method == "GET") {
+            val action = Regex("(?:^|&)action=([^&]+)").find(query)?.groupValues?.get(1).orEmpty()
+            val detailId = Regex("(?:^|&)id=([^&]+)").find(query)?.groupValues?.get(1)?.toLongOrNull()
+            if (action == "detail" && detailId != null) {
+                val existing = storedOrders.firstOrNull { it.optLong("id") == detailId }
+                    ?: return Triple(404, JSONObject().put("ok", false).put("message", "الطلب غير موجود"), null)
+                return Triple(200, JSONObject().put("ok", true).put("data", existing), null)
+            }
             val role = Regex("(?:^|&)role=([^&]+)").find(query)?.groupValues?.get(1).orEmpty()
             val arr = JSONArray()
             if (role == "seller" || role == "customer" || role.isBlank()) {
@@ -975,7 +1253,9 @@ class PhpIntegrationFlowTest {
                 val existing = storedOrders.firstOrNull { it.optLong("id") == id }
                     ?: return Triple(404, JSONObject().put("ok", false).put("message", "الطلب غير موجود"), null)
                 existing.put("shipping_address", body.optString("shipping_address", existing.optString("shipping_address")))
-                existing.put("phone", body.optString("phone", existing.optString("phone")))
+                if (body.has("phone")) {
+                    existing.put("phone", body.optString("phone", existing.optString("phone")))
+                }
                 existing.put("notes", body.optString("notes", existing.optString("notes")))
                 Triple(200, JSONObject().put("ok", true).put("message", "تم تحديث الطلب").put("data", existing), null)
             }
@@ -1033,8 +1313,18 @@ class PhpIntegrationFlowTest {
         }
     }
 
-    private fun handleInstallations(method: String, contentType: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleInstallations(method: String, query: String, contentType: String, rawBody: String): Triple<Int, JSONObject, String?> {
         if (method != "POST") {
+            val action = Regex("(?:^|&)action=([^&]+)").find(query)?.groupValues?.get(1).orEmpty()
+            val detailId = Regex("(?:^|&)id=([^&]+)").find(query)?.groupValues?.get(1)?.toLongOrNull()
+            if (action == "detail" && detailId != null) {
+                if (rejectInstallationsDetail) {
+                    return Triple(404, JSONObject().put("ok", false).put("message", "تعذر تحميل تفاصيل طلب التركيب"), null)
+                }
+                val existing = storedInstallations.firstOrNull { it.optLong("id") == detailId }
+                    ?: return Triple(404, JSONObject().put("ok", false).put("message", "طلب التركيب غير موجود"), null)
+                return Triple(200, JSONObject().put("ok", true).put("data", existing), null)
+            }
             val arr = JSONArray()
             storedInstallations.forEach { arr.put(it) }
             return Triple(200, JSONObject().put("ok", true).put("data", arr), null)
@@ -1054,11 +1344,19 @@ class PhpIntegrationFlowTest {
                     ?: fields?.get("engineer_id")?.toLongOrNull()
                     ?: body?.optLong("preferred_engineer_id", 0L)?.takeIf { it > 0L }
                     ?: body?.optLong("engineer_id", 0L)?.takeIf { it > 0L }
+                val roofType = fields?.get("roof_type") ?: body?.optString("roof_type").orEmpty()
+                val phone = fields?.get("phone") ?: body?.optString("phone").orEmpty()
+                val preferredDate = fields?.get("preferred_date") ?: body?.optString("preferred_date").orEmpty()
+                val notes = fields?.get("notes") ?: body?.optString("notes").orEmpty()
                 val imgUrl = if (fields != null) "uploads/install_img_77.png" else ""
                 val item = JSONObject()
                     .put("id", 77)
                     .put("address", addr)
                     .put("system_capacity", cap)
+                    .put("roof_type", roofType)
+                    .put("phone", phone)
+                    .put("preferred_date", preferredDate)
+                    .put("notes", notes)
                     .put("status", "pending")
                     .put("image_url", imgUrl)
                 if (engId != null) item.put("preferred_engineer_id", engId)
@@ -1073,8 +1371,14 @@ class PhpIntegrationFlowTest {
                 val targetId = fields?.get("id")?.toLongOrNull() ?: body!!.optLong("id")
                 val addr = fields?.get("address") ?: body!!.optString("address")
                 val cap = fields?.get("system_capacity") ?: body!!.optString("system_capacity")
+                val roofType = fields?.get("roof_type") ?: body?.optString("roof_type").orEmpty()
+                val preferredDate = fields?.get("preferred_date") ?: body?.optString("preferred_date").orEmpty()
+                val notes = fields?.get("notes") ?: body?.optString("notes").orEmpty()
                 val item = storedInstallations.firstOrNull { it.optLong("id") == targetId } ?: JSONObject().put("id", targetId)
                 item.put("address", addr).put("system_capacity", cap)
+                if (roofType.isNotBlank()) item.put("roof_type", roofType)
+                if (preferredDate.isNotBlank()) item.put("preferred_date", preferredDate)
+                if (notes.isNotBlank()) item.put("notes", notes)
                 Triple(200, JSONObject().put("ok", true).put("data", item), null)
             }
             "archive", "delete" -> {
@@ -1105,8 +1409,15 @@ class PhpIntegrationFlowTest {
         }
     }
 
-    private fun handleMaintenance(method: String, contentType: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleMaintenance(method: String, query: String, contentType: String, rawBody: String): Triple<Int, JSONObject, String?> {
         if (method != "POST") {
+            val action = Regex("(?:^|&)action=([^&]+)").find(query)?.groupValues?.get(1).orEmpty()
+            val detailId = Regex("(?:^|&)id=([^&]+)").find(query)?.groupValues?.get(1)?.toLongOrNull()
+            if (action == "detail" && detailId != null) {
+                val existing = storedMaintenance.firstOrNull { it.optLong("id") == detailId }
+                    ?: return Triple(404, JSONObject().put("ok", false).put("message", "طلب الصيانة غير موجود"), null)
+                return Triple(200, JSONObject().put("ok", true).put("data", existing), null)
+            }
             val arr = JSONArray()
             storedMaintenance.forEach { arr.put(it) }
             return Triple(200, JSONObject().put("ok", true).put("data", arr), null)
@@ -1212,14 +1523,100 @@ class PhpIntegrationFlowTest {
         }
     }
 
-    private fun handleRatings(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleRatings(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
         return if (method == "GET") {
-            Triple(405, JSONObject().put("ok", false).put("message", "Method GET not allowed"), null)
+            val sellerId = Regex("(?:^|&)seller_id=([^&]+)").find(query)?.groupValues?.get(1)?.toLongOrNull()
+            if (sellerId != null) {
+                val matching = storedSellerRatings.filter { it.optLong("seller_id") == sellerId }
+                val arr = JSONArray().apply { matching.forEach { put(it) } }
+                val avg = if (matching.isEmpty()) 0.0 else matching.map { it.optInt("stars") }.average()
+                Triple(
+                    200,
+                    JSONObject()
+                        .put("ok", true)
+                        .put(
+                            "data",
+                            JSONObject()
+                                .put("seller_id", sellerId)
+                                .put("seller_name", "متجر النخبة للطاقة")
+                                .put("rating_avg", avg)
+                                .put("rating_count", matching.size)
+                                .put("ratings", arr)
+                        ),
+                    null
+                )
+            } else {
+                Triple(405, JSONObject().put("ok", false).put("message", "Method GET not allowed"), null)
+            }
         } else {
             val body = JSONObject(rawBody)
-            assertTrue(body.has("request_id"))
-            Triple(200, JSONObject().put("ok", true).put("message", "تم حفظ التقييم"), null)
+            if (body.optString("action") == "rate_seller") {
+                val sellerId = body.optLong("seller_id")
+                val orderId = body.optLong("order_id")
+                val stars = body.optInt("stars")
+                assertTrue(sellerId > 0L)
+                assertTrue(orderId > 0L)
+                assertTrue(stars in 1..5)
+                val review = JSONObject()
+                    .put("id", storedSellerRatings.size + 1)
+                    .put("seller_id", sellerId)
+                    .put("order_id", orderId)
+                    .put("customer_name", "عميل")
+                    .put("stars", stars)
+                    .put("comment", body.optString("comment"))
+                    .put("created_at", "2026-12-10 12:00:00")
+                storedSellerRatings.add(review)
+                val matching = storedSellerRatings.filter { it.optLong("seller_id") == sellerId }
+                val avg = matching.map { it.optInt("stars") }.average()
+                Triple(
+                    200,
+                    JSONObject()
+                        .put("ok", true)
+                        .put("message", "تم حفظ تقييم البائع بنجاح")
+                        .put(
+                            "data",
+                            JSONObject()
+                                .put("id", review.getInt("id"))
+                                .put("seller_id", sellerId)
+                                .put("seller_name", "متجر النخبة للطاقة")
+                                .put("order_id", orderId)
+                                .put("stars", stars)
+                                .put("comment", body.optString("comment"))
+                                .put("rating_avg", avg)
+                                .put("rating_count", matching.size)
+                        ),
+                    null
+                )
+            } else {
+                assertTrue(body.has("request_id"))
+                Triple(200, JSONObject().put("ok", true).put("message", "تم حفظ التقييم"), null)
+            }
         }
+    }
+
+    private fun handleSettings(): Triple<Int, JSONObject, String?> {
+        return Triple(
+            200,
+            JSONObject()
+                .put("ok", true)
+                .put(
+                    "data",
+                    JSONObject()
+                        .put("site_name", "Smart Solar Yemen")
+                        .put("site_email", "support@smartsolar.ye")
+                        .put("site_phone", "777000111")
+                        .put("site_address", "صنعاء - شارع الزبيري")
+                        .put("require_engineer_approval", 1)
+                        .put("require_vendor_approval", 1)
+                        .put("require_commercial_register", 0)
+                        .put("currency", "YER")
+                        .put("logo_url", "uploads/logo.png")
+                        .put("background_url", "uploads/bg.jpg")
+                        .put("dashboard_bg_url", "uploads/dash.jpg")
+                        .put("footer_text", "جميع الحقوق محفوظة لسمارت سولار")
+                ),
+            null
+        )
     }
 
     private fun handleProductRatings(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {

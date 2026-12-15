@@ -384,12 +384,26 @@ fun VendorProductsScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(product.name, style = MaterialTheme.typography.titleSmall)
                                             Text(product.category.arabicLabel, style = MaterialTheme.typography.labelSmall, color = SolarGreenDark)
+                                            if (product.wattage.isNotBlank() || product.warranty.isNotBlank()) {
+                                                val specsSummary = listOfNotNull(
+                                                    product.wattage.takeIf { it.isNotBlank() }?.let { "القدرة: $it" },
+                                                    product.warranty.takeIf { it.isNotBlank() }?.let { "الضمان: $it" }
+                                                ).joinToString(" • ")
+                                                Text(specsSummary, style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                                            }
                                             Text(YemenLocaleUtils.formatYer(product.price), style = MaterialTheme.typography.titleSmall, color = SolarGreenPrimary)
-                                            StatusPill(
-                                                label = "المخزون: ${product.stock}",
-                                                background = if (product.stock > 0) SolarGreenLight else SolarRedSoft,
-                                                foreground = if (product.stock > 0) SolarGreenDark else SolarRedError
-                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                StatusPill(
+                                                    label = "المخزون: ${product.stock}",
+                                                    background = if (product.stock > 0) SolarGreenLight else SolarRedSoft,
+                                                    foreground = if (product.stock > 0) SolarGreenDark else SolarRedError
+                                                )
+                                                StatusPill(
+                                                    label = if (product.isProductStatusAvailable) "متوفر" else "غير متوفر",
+                                                    background = if (product.isProductStatusAvailable) SolarGreenLight else SolarRedSoft,
+                                                    foreground = if (product.isProductStatusAvailable) SolarGreenDark else SolarRedError
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { onEditProduct(product) },
@@ -459,6 +473,17 @@ fun VendorProductFormScreen(
     }
     var stockText by rememberSaveable(editingProduct?.id) {
         mutableStateOf(editingProduct?.stock?.toString().orEmpty())
+    }
+    var wattage by rememberSaveable(editingProduct?.id) {
+        mutableStateOf(editingProduct?.wattage.orEmpty())
+    }
+    var warranty by rememberSaveable(editingProduct?.id) {
+        mutableStateOf(editingProduct?.warranty.orEmpty())
+    }
+    var productStatus by rememberSaveable(editingProduct?.id) {
+        mutableStateOf(
+            if (editingProduct?.isProductStatusAvailable == false) "unavailable" else "available"
+        )
     }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
 
@@ -551,6 +576,47 @@ fun VendorProductFormScreen(
                         )
                     }
 
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = wattage,
+                            onValueChange = { wattage = it },
+                            label = { Text("القدرة (مثلاً: 550W)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("vendor_product_wattage_input")
+                        )
+                        OutlinedTextField(
+                            value = warranty,
+                            onValueChange = { warranty = it },
+                            label = { Text("الضمان (مثلاً: 10 سنوات)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("vendor_product_warranty_input")
+                        )
+                    }
+
+                    Text("حالة توفر المنتج", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = productStatus == "available",
+                            onClick = { productStatus = "available" },
+                            label = { Text("متوفر") },
+                            modifier = Modifier.testTag("vendor_product_status_available"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SolarGreenPrimary,
+                                selectedLabelColor = SolarWhite
+                            )
+                        )
+                        FilterChip(
+                            selected = productStatus == "unavailable",
+                            onClick = { productStatus = "unavailable" },
+                            label = { Text("غير متوفر") },
+                            modifier = Modifier.testTag("vendor_product_status_unavailable"),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SolarRedError,
+                                selectedLabelColor = SolarWhite
+                            )
+                        )
+                    }
+
                     if (editingProduct != null && editingProduct.imageUrl.isNotBlank() && imageUri == null) {
                         Text("الصورة الحالية للمنتج:", style = MaterialTheme.typography.labelLarge)
                         SolarNetworkImage(
@@ -581,7 +647,10 @@ fun VendorProductFormScreen(
                                 category = category,
                                 priceText = priceText,
                                 stockText = stockText,
-                                imageUri = imageUri
+                                imageUri = imageUri,
+                                wattage = wattage,
+                                warranty = warranty,
+                                status = productStatus
                             )
                         },
                         enabled = !isSaving,
@@ -621,6 +690,7 @@ fun VendorOrdersScreen(
             OrderStatus.PROCESSING,
             OrderStatus.SHIPPED,
             OrderStatus.DELIVERED,
+            OrderStatus.COMPLETED,
             OrderStatus.CANCELLED
         )
     }

@@ -176,22 +176,24 @@ class ServicesRepository(
         val effectiveRoofType = roofType.trim().ifBlank { "مسطح خرساني" }
         val effectivePhone = phone.trim()
         val effectiveDate = requestedDate.trim()
+        val optionalDate = effectiveDate.takeIf { it.isNotBlank() }
         val effectiveNotes = description.trim()
         val preferredEngId = engineerId?.takeIf { it > 0L }
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
             if (imagePart != null) {
                 val engPart = preferredEngId?.let { MultipartUploadHelper.textPart(it.toString()) }
+                val datePart = optionalDate?.let { MultipartUploadHelper.textPart(it) }
                 api.createInstallationMultipart(
                     action = MultipartUploadHelper.textPart("create"),
                     address = MultipartUploadHelper.textPart(location.trim()),
                     systemCapacity = MultipartUploadHelper.textPart(systemDetails.trim()),
                     roofType = MultipartUploadHelper.textPart(effectiveRoofType),
                     phone = MultipartUploadHelper.textPart(effectivePhone),
-                    preferredDate = MultipartUploadHelper.textPart(effectiveDate),
+                    preferredDate = datePart,
                     notes = MultipartUploadHelper.textPart(effectiveNotes),
                     description = MultipartUploadHelper.textPart(effectiveNotes),
-                    requestedDate = MultipartUploadHelper.textPart(effectiveDate),
+                    requestedDate = datePart,
                     preferredEngineerId = engPart,
                     engineerId = engPart,
                     autoAssign = MultipartUploadHelper.textPart(if (preferredEngId == null) "1" else "0"),
@@ -205,7 +207,7 @@ class ServicesRepository(
                         roofType = effectiveRoofType,
                         address = location.trim(),
                         phone = effectivePhone,
-                        preferredDate = effectiveDate,
+                        preferredDate = optionalDate,
                         notes = effectiveNotes,
                         preferredEngineerId = preferredEngId
                     )
@@ -288,12 +290,14 @@ class ServicesRepository(
         val effectiveRoofType = roofType.trim().ifBlank { "مسطح خرساني" }
         val effectivePhone = phone.trim()
         val effectiveDate = requestedDate.trim()
+        val optionalDate = effectiveDate.takeIf { it.isNotBlank() }
         val effectiveNotes = description.trim()
         val preferredEngId = engineerId?.takeIf { it > 0L }
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
             if (imagePart != null) {
                 val engPart = preferredEngId?.let { MultipartUploadHelper.textPart(it.toString()) }
+                val datePart = optionalDate?.let { MultipartUploadHelper.textPart(it) }
                 api.updateInstallationMultipart(
                     action = MultipartUploadHelper.textPart("update"),
                     id = MultipartUploadHelper.textPart(id.toString()),
@@ -301,10 +305,10 @@ class ServicesRepository(
                     systemCapacity = MultipartUploadHelper.textPart(systemDetails.trim()),
                     roofType = MultipartUploadHelper.textPart(effectiveRoofType),
                     phone = MultipartUploadHelper.textPart(effectivePhone),
-                    preferredDate = MultipartUploadHelper.textPart(effectiveDate),
+                    preferredDate = datePart,
                     notes = MultipartUploadHelper.textPart(effectiveNotes),
                     description = MultipartUploadHelper.textPart(effectiveNotes),
-                    requestedDate = MultipartUploadHelper.textPart(effectiveDate),
+                    requestedDate = datePart,
                     preferredEngineerId = engPart,
                     engineerId = engPart,
                     autoAssign = MultipartUploadHelper.textPart(if (preferredEngId == null) "1" else "0"),
@@ -319,7 +323,7 @@ class ServicesRepository(
                         roofType = effectiveRoofType,
                         address = location.trim(),
                         phone = effectivePhone,
-                        preferredDate = effectiveDate,
+                        preferredDate = optionalDate,
                         notes = effectiveNotes,
                         preferredEngineerId = preferredEngId
                     )
@@ -397,13 +401,14 @@ class ServicesRepository(
         val combinedDescription = buildMaintenanceDescription(systemDetails, faultDetails)
         val effectivePhone = phone.trim()
         val effectiveDate = requestedDate.trim()
+        val optionalDate = effectiveDate.takeIf { it.isNotBlank() }
         val effectivePriority = priority.trim().lowercase().takeIf { it in setOf("low", "medium", "high") } ?: "medium"
         val preferredEngId = engineerId?.takeIf { it > 0L }
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
             if (imagePart != null) {
                 val engPart = preferredEngId?.let { MultipartUploadHelper.textPart(it.toString()) }
-                val datePart = effectiveDate.takeIf { it.isNotBlank() }?.let { MultipartUploadHelper.textPart(it) }
+                val datePart = optionalDate?.let { MultipartUploadHelper.textPart(it) }
                 api.createMaintenanceMultipart(
                     action = MultipartUploadHelper.textPart("create"),
                     issueTitle = MultipartUploadHelper.textPart(issueType.trim()),
@@ -428,7 +433,7 @@ class ServicesRepository(
                         phone = effectivePhone,
                         priority = effectivePriority,
                         preferredEngineerId = preferredEngId,
-                        preferredDate = effectiveDate
+                        preferredDate = optionalDate
                     )
                 )
             }
@@ -511,13 +516,14 @@ class ServicesRepository(
         val combinedDescription = buildMaintenanceDescription(systemDetails, faultDetails)
         val effectivePhone = phone.trim()
         val effectiveDate = requestedDate.trim()
+        val optionalDate = effectiveDate.takeIf { it.isNotBlank() }
         val effectivePriority = priority.trim().lowercase().takeIf { it in setOf("low", "medium", "high") } ?: "medium"
         val preferredEngId = engineerId?.takeIf { it > 0L }
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
             if (imagePart != null) {
                 val engPart = preferredEngId?.let { MultipartUploadHelper.textPart(it.toString()) }
-                val datePart = effectiveDate.takeIf { it.isNotBlank() }?.let { MultipartUploadHelper.textPart(it) }
+                val datePart = optionalDate?.let { MultipartUploadHelper.textPart(it) }
                 api.updateMaintenanceMultipart(
                     action = MultipartUploadHelper.textPart("update"),
                     id = MultipartUploadHelper.textPart(id.toString()),
@@ -544,7 +550,7 @@ class ServicesRepository(
                         phone = effectivePhone,
                         priority = effectivePriority,
                         preferredEngineerId = preferredEngId,
-                        preferredDate = effectiveDate
+                        preferredDate = optionalDate
                     )
                 )
             }

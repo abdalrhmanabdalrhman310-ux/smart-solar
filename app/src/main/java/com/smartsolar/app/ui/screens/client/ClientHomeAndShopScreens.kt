@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,8 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -769,7 +772,8 @@ fun ProductDetailsScreen(
     clientViewModel: ClientViewModel,
     onBackClick: () -> Unit,
     onOpenCart: () -> Unit,
-    session: UserSession = UserSession()
+    session: UserSession = UserSession(),
+    onOpenSellerRatings: (Long, String) -> Unit = { _, _ -> }
 ) {
     val selectedProduct by clientViewModel.selectedProduct.collectAsState()
     val ratingsState by clientViewModel.selectedProductRatingsState.collectAsState()
@@ -869,7 +873,11 @@ fun ProductDetailsScreen(
                                 foreground = SolarGreenDark
                             )
                             StatusPill(
-                                label = if (activeProduct.isAvailable) "المتوفر: ${activeProduct.stock} قطعة" else "نفد المخزون",
+                                label = when {
+                                    activeProduct.isAvailable -> "متوفر: ${activeProduct.stock} قطعة"
+                                    !activeProduct.isProductStatusAvailable -> "غير متوفر حالياً"
+                                    else -> "نفد المخزون"
+                                },
                                 background = if (activeProduct.isAvailable) SolarGreenLight else SolarRedSoft,
                                 foreground = if (activeProduct.isAvailable) SolarGreenDark else SolarRedError
                             )
@@ -883,19 +891,26 @@ fun ProductDetailsScreen(
                         if (displayedCount > 0 || displayedAvg > 0.0) {
                             RatingStarsDisplay(rating = displayedAvg, count = displayedCount)
                         }
-                        if (activeProduct.storeName.isNotBlank() || activeProduct.vendorName.isNotBlank()) {
-                            val sellerLabel = when {
-                                activeProduct.storeName.isNotBlank() && activeProduct.vendorName.isNotBlank() &&
-                                    activeProduct.storeName != activeProduct.vendorName ->
-                                    "المتجر: ${activeProduct.storeName} • البائع: ${activeProduct.vendorName}"
-                                activeProduct.storeName.isNotBlank() -> "المتجر: ${activeProduct.storeName}"
-                                else -> "البائع: ${activeProduct.vendorName}"
+                        if (activeProduct.wattage.isNotBlank() || activeProduct.warranty.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (activeProduct.wattage.isNotBlank()) {
+                                    StatusPill(
+                                        label = "القدرة: ${activeProduct.wattage}",
+                                        background = SolarBackground,
+                                        foreground = SolarTextPrimary
+                                    )
+                                }
+                                if (activeProduct.warranty.isNotBlank()) {
+                                    StatusPill(
+                                        label = "الضمان: ${activeProduct.warranty}",
+                                        background = SolarBackground,
+                                        foreground = SolarTextPrimary
+                                    )
+                                }
                             }
-                            Text(
-                                text = sellerLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SolarTextSecondary
-                            )
                         }
                         Text(
                             text = YemenLocaleUtils.formatYer(activeProduct.price),
@@ -903,6 +918,95 @@ fun ProductDetailsScreen(
                             color = SolarGreenPrimary,
                             fontWeight = FontWeight.Bold
                         )
+
+                        if (activeProduct.vendorId > 0L || activeProduct.effectiveSellerDisplayName.isNotBlank() ||
+                            activeProduct.sellerRatingCount > 0 || activeProduct.sellerRatingAvg > 0.0
+                        ) {
+                            Surface(
+                                color = SolarBackground,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("product_seller_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Store,
+                                            contentDescription = "البائع",
+                                            tint = SolarGreenDark,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "البائع: ${activeProduct.effectiveSellerDisplayName.ifBlank { "متجر معتمد" }}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = SolarTextPrimary
+                                            )
+                                            if (activeProduct.storeName.isNotBlank() && activeProduct.vendorName.isNotBlank() &&
+                                                activeProduct.storeName != activeProduct.vendorName
+                                            ) {
+                                                Text(
+                                                    text = "المسؤول: ${activeProduct.vendorName}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = SolarTextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RatingStarsDisplay(
+                                            rating = activeProduct.sellerRatingAvg,
+                                            count = activeProduct.sellerRatingCount
+                                        )
+                                        Text(
+                                            text = if (activeProduct.sellerRatingCount > 0) {
+                                                "${activeProduct.sellerRatingCount} تقييم"
+                                            } else {
+                                                "لا توجد تقييمات بعد"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = SolarTextSecondary
+                                        )
+                                    }
+                                    if (activeProduct.vendorId > 0L) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onOpenSellerRatings(
+                                                    activeProduct.vendorId,
+                                                    activeProduct.effectiveSellerDisplayName
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("product_view_seller_ratings_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = SolarAmberAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("عرض جميع التقييمات")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         HorizontalDivider(color = SolarBorderLight)
                         Text(
                             text = "الوصف الفني والمواصفات",
@@ -1009,7 +1113,7 @@ fun ProductDetailsScreen(
                             }
                             else -> {
                                 Text(
-                                    text = "يتاح تقييم المنتج للعملاء بعد تسليم طلب الشراء.",
+                                    text = "يتاح تقييم المنتج للعملاء بعد تسليم أو اكتمال طلب الشراء.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = SolarTextSecondary
                                 )
@@ -1110,6 +1214,167 @@ fun ProductDetailsScreen(
                     showRateDialog = false
                 }
             )
+        }
+    }
+}
+
+@Composable
+fun SellerRatingsScreen(
+    sellerId: Long,
+    initialSellerName: String,
+    clientViewModel: ClientViewModel,
+    onBackClick: () -> Unit,
+    onOpenServerSettings: () -> Unit
+) {
+    val ratingsState by clientViewModel.sellerRatingsState.collectAsState()
+    val selectedSellerInfo by clientViewModel.selectedSellerInfo.collectAsState()
+
+    LaunchedEffect(sellerId) {
+        clientViewModel.loadSellerRatings(sellerId)
+    }
+
+    val summary = (ratingsState as? NetworkResult.Success)?.data
+    val displaySellerName = summary?.sellerName?.takeIf { it.isNotBlank() }
+        ?: selectedSellerInfo?.takeIf { it.first == sellerId }?.second?.takeIf { it.isNotBlank() }
+        ?: initialSellerName.ifBlank { "البائع" }
+
+    Scaffold(
+        containerColor = SolarBackground,
+        modifier = Modifier.testTag("seller_ratings_screen"),
+        topBar = {
+            SmartSolarTopBar(
+                title = "تقييمات البائع",
+                onBackClick = onBackClick
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item {
+                SolarCard(
+                    modifier = Modifier
+                        .widthIn(max = 600.dp)
+                        .fillMaxWidth()
+                        .testTag("seller_ratings_header")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Store,
+                                contentDescription = displaySellerName,
+                                tint = SolarGreenDark,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = displaySellerName,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = SolarTextPrimary
+                            )
+                        }
+                        if (summary != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RatingStarsDisplay(
+                                    rating = summary.averageRating,
+                                    count = summary.ratingsCount
+                                )
+                                Text(
+                                    text = "عدد التقييمات: ${summary.ratingsCount}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SolarTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            when (val current = ratingsState) {
+                null, NetworkResult.Loading -> {
+                    item {
+                        LoadingStateView(
+                            message = "جاري تحميل تقييمات البائع...",
+                            modifier = Modifier.widthIn(max = 600.dp)
+                        )
+                    }
+                }
+                is NetworkResult.Error -> {
+                    item {
+                        ErrorStateView(
+                            error = current,
+                            onRetry = { clientViewModel.loadSellerRatings(sellerId) },
+                            onOpenServerSettings = onOpenServerSettings,
+                            modifier = Modifier.widthIn(max = 600.dp)
+                        )
+                    }
+                }
+                is NetworkResult.Success -> {
+                    val reviews = current.data.ratings
+                    if (reviews.isEmpty()) {
+                        item {
+                            EmptyStateView(
+                                title = "لا توجد تقييمات لهذا البائع بعد",
+                                subtitle = "ستظهر هنا تقييمات العملاء بعد إكمال طلباتهم من هذا المتجر.",
+                                modifier = Modifier.widthIn(max = 600.dp)
+                            )
+                        }
+                    } else {
+                        items(
+                            items = reviews,
+                            key = { "${it.id}_${it.orderId}_${it.createdAt}" }
+                        ) { review ->
+                            SolarCard(
+                                modifier = Modifier
+                                    .widthIn(max = 600.dp)
+                                    .fillMaxWidth()
+                                    .testTag("seller_rating_card_${review.id}")
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = review.customerName.ifBlank { "عميل" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = SolarTextPrimary
+                                        )
+                                        RatingStarsDisplay(rating = review.stars.toDouble())
+                                    }
+                                    if (review.comment.isNotBlank()) {
+                                        Text(
+                                            text = review.comment,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = SolarTextSecondary
+                                        )
+                                    }
+                                    val dateFmt = YemenLocaleUtils.formatServerDateTime(review.createdAt)
+                                    if (dateFmt.isNotBlank()) {
+                                        Text(
+                                            text = dateFmt,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SolarTextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

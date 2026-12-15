@@ -2,12 +2,14 @@ package com.smartsolar.app.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.smartsolar.app.domain.model.ApprovalStatus
 import com.smartsolar.app.domain.model.CartItem
@@ -19,12 +21,14 @@ import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.smartSolarDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "smart_solar_session_prefs"
@@ -88,6 +92,7 @@ class SessionPreferencesManager(
         val COMMERCIAL_REGISTER = stringPreferencesKey("commercial_register")
         val CART_JSON = stringPreferencesKey("cart_json")
         val COOKIES_JSON = stringPreferencesKey("cookies_json")
+        val HIDDEN_CANCELLED_KEYS = stringSetPreferencesKey("hidden_cancelled_keys")
     }
 
     // In-memory active session when "Remember Session" is unchecked (never persisted across kills)
@@ -184,21 +189,21 @@ class SessionPreferencesManager(
 
     suspend fun saveServerConfig(rawBaseUrl: String, timeoutSeconds: Int) {
         val normalized = normalizeBaseUrl(rawBaseUrl.ifBlank { DEFAULT_API_BASE_URL })
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.SERVER_BASE_URL] = normalized
             prefs[Keys.TIMEOUT_SECONDS] = timeoutSeconds.coerceIn(10, 120)
         }
     }
 
     suspend fun resetServerConfigToDefault() {
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs.remove(Keys.SERVER_BASE_URL)
             prefs.remove(Keys.TIMEOUT_SECONDS)
         }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.ONBOARDING_COMPLETED] = completed
         }
     }
@@ -206,7 +211,7 @@ class SessionPreferencesManager(
     suspend fun saveUserSession(session: UserSession) {
         if (session.rememberSession) {
             _ephemeralSession.value = session
-            context.smartSolarDataStore.edit { prefs ->
+            editPrefs { prefs ->
                 prefs[Keys.REMEMBER_SESSION] = true
                 prefs[Keys.AUTH_TOKEN] = session.token
                 prefs[Keys.USER_ID] = session.userId
@@ -253,7 +258,7 @@ class SessionPreferencesManager(
     }
 
     private suspend fun clearPersistedAuthFields() {
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.REMEMBER_SESSION] = false
             prefs.remove(Keys.AUTH_TOKEN)
             prefs.remove(Keys.USER_ID)
@@ -295,7 +300,7 @@ class SessionPreferencesManager(
             )
         }
         val json = cartAdapter.toJson(dtoList)
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.CART_JSON] = json
         }
     }
@@ -308,19 +313,52 @@ class SessionPreferencesManager(
 
     suspend fun saveCookies(cookies: List<StoredCookieDto>) {
         val json = cookieAdapter.toJson(cookies)
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs[Keys.COOKIES_JSON] = json
         }
     }
 
     suspend fun clearCookies() {
-        context.smartSolarDataStore.edit { prefs ->
+        editPrefs { prefs ->
             prefs.remove(Keys.COOKIES_JSON)
+        }
+    }
+
+    fun hiddenCancelledKeysFlow(userId: Long): Flow<Set<String>> {
+        val prefix = "${userId}:"
+        return context.smartSolarDataStore.data.map { prefs ->
+            prefs[Keys.HIDDEN_CANCELLED_KEYS].orEmpty()
+                .filter { it.startsWith(prefix) }
+                .map { it.removePrefix(prefix) }
+                .toSet()
+        }
+    }
+
+    suspend fun hideCancelledRecord(userId: Long, recordKey: String) {
+        if (userId <= 0L || recordKey.isBlank()) return
+        val namespaced = "${userId}:$recordKey"
+        editPrefs { prefs ->
+            val current = prefs[Keys.HIDDEN_CANCELLED_KEYS].orEmpty().toMutableSet()
+            current.add(namespaced)
+            prefs[Keys.HIDDEN_CANCELLED_KEYS] = current
+        }
+    }
+
+    private suspend fun editPrefs(transform: (MutablePreferences) -> Unit) {
+        withContext(Dispatchers.IO) {
+            context.smartSolarDataStore.edit { prefs ->
+                transform(prefs)
+            }
         }
     }
 
     companion object {
         const val DEFAULT_API_BASE_URL = "http://10.46.17.35/solar-admin/api/"
+
+        fun hiddenOrderKey(orderId: Long): String = "order:$orderId"
+
+        fun hiddenServiceKey(serviceTypeApi: String, taskId: Long): String =
+            "${serviceTypeApi.trim().lowercase()}:$taskId"
 
         fun normalizeBaseUrl(rawUrl: String): String {
             val trimmed = rawUrl.trim()

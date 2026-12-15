@@ -40,6 +40,35 @@ data class ProductRatingsSummary(
     val ratingsCount: Int = 0
 )
 
+data class SellerReview(
+    val id: Long = 0L,
+    val sellerId: Long = 0L,
+    val orderId: Long = 0L,
+    val customerName: String = "عميل",
+    val stars: Int = 5,
+    val comment: String = "",
+    val createdAt: String = ""
+)
+
+data class SellerRatingsSummary(
+    val sellerId: Long = 0L,
+    val sellerName: String = "",
+    val averageRating: Double = 0.0,
+    val ratingsCount: Int = 0,
+    val ratings: List<SellerReview> = emptyList()
+)
+
+data class SellerRatingSubmitResult(
+    val id: Long = 0L,
+    val sellerId: Long = 0L,
+    val sellerName: String = "",
+    val orderId: Long = 0L,
+    val stars: Int = 5,
+    val comment: String = "",
+    val averageRating: Double? = null,
+    val ratingsCount: Int? = null
+)
+
 data class Product(
     val id: Long,
     val vendorId: Long = 0L,
@@ -51,14 +80,26 @@ data class Product(
     val rawCategory: String = category.arabicLabel,
     val price: Double,
     val stock: Int,
+    val wattage: String = "",
+    val warranty: String = "",
+    val status: String = "available",
     val imageUrl: String = "",
     val isFeatured: Boolean = false,
     val createdAt: String = "",
     val averageRating: Double = 0.0,
     val ratingsCount: Int = 0,
+    val sellerRatingAvg: Double = 0.0,
+    val sellerRatingCount: Int = 0,
     val ratings: List<ProductRating> = emptyList()
 ) {
-    val isAvailable: Boolean get() = stock > 0
+    val effectiveSellerDisplayName: String
+        get() = storeName.ifBlank { vendorName }
+
+    val isProductStatusAvailable: Boolean
+        get() = status.trim().lowercase() !in setOf("unavailable", "inactive", "out_of_stock", "disabled", "0", "غير متوفر")
+
+    val isAvailable: Boolean
+        get() = stock > 0 && isProductStatusAvailable
 }
 
 data class CartItem(
@@ -79,10 +120,14 @@ enum class OrderStatus(val apiValue: String, val arabicLabel: String) {
     PROCESSING("processing", "جاري تجهيز المنتجات"),
     SHIPPED("shipped", "خرج للتوصيل"),
     DELIVERED("delivered", "تم تسليم الطلب"),
+    COMPLETED("completed", "مكتمل"),
     CANCELLED("cancelled", "ملغي");
 
+    val isFinished: Boolean
+        get() = this == DELIVERED || this == COMPLETED
+
     val isCancellableByClient: Boolean
-        get() = this != DELIVERED && this != CANCELLED
+        get() = !isFinished && this != CANCELLED
 
     companion object {
         fun fromApi(value: String?): OrderStatus {
@@ -90,7 +135,8 @@ enum class OrderStatus(val apiValue: String, val arabicLabel: String) {
                 "confirmed", "accepted", "reviewed", "مؤكد", "تمت المراجعة", "تمت مراجعة الطلب" -> CONFIRMED
                 "processing", "in_progress", "preparing", "قيد التجهيز", "قيد التنفيذ", "جاري تجهيز المنتجات" -> PROCESSING
                 "shipped", "on_the_way", "out_for_delivery", "تم الشحن", "خرج للتوصيل" -> SHIPPED
-                "delivered", "completed", "done", "مكتمل", "تم التسليم", "تم تسليم الطلب" -> DELIVERED
+                "completed", "مكتمل" -> COMPLETED
+                "delivered", "done", "تم التسليم", "تم تسليم الطلب" -> DELIVERED
                 "cancelled", "canceled", "rejected", "ملغي" -> CANCELLED
                 else -> PENDING
             }
@@ -102,6 +148,8 @@ data class OrderItem(
     val id: Long = 0L,
     val productId: Long,
     val productName: String,
+    val sellerId: Long = 0L,
+    val sellerName: String = "",
     val quantity: Int,
     val unitPrice: Double,
     val subtotal: Double = quantity * unitPrice,
@@ -114,11 +162,16 @@ data class Order(
     val clientId: Long = 0L,
     val clientName: String = "",
     val clientPhone: String = "",
+    val sellerId: Long = 0L,
+    val sellerName: String = "",
     val shippingAddress: String = "",
     val notes: String = "",
     val totalAmount: Double,
     val sellerTotal: Double? = null,
     val status: OrderStatus,
+    val rawStatus: String = status.apiValue,
+    val canRate: Boolean? = null,
+    val isRated: Boolean = false,
     val createdAt: String,
     val updatedAt: String = "",
     val reviewedAt: String = "",
@@ -135,17 +188,33 @@ data class Order(
 ) {
     val effectiveSellerTotal: Double get() = sellerTotal ?: totalAmount
 
+    val effectiveSellerId: Long
+        get() = sellerId.takeIf { it > 0L }
+            ?: items.firstNotNullOfOrNull { it.sellerId.takeIf { sid -> sid > 0L } }
+            ?: 0L
+
+    val effectiveSellerName: String
+        get() = sellerName.ifBlank {
+            items.firstNotNullOfOrNull { it.sellerName.takeIf(String::isNotBlank) }.orEmpty()
+        }
+
+    val canRateSeller: Boolean
+        get() = !isRated &&
+            status != OrderStatus.CANCELLED &&
+            effectiveSellerId > 0L &&
+            (canRate == true || (canRate == null && status == OrderStatus.COMPLETED))
+
     val canRequestCancellation: Boolean
         get() = status.isCancellableByClient &&
             cancellationStatus != CancellationRequestStatus.PENDING &&
             cancellationStatus != CancellationRequestStatus.APPROVED
 
-    val canDeleteFromClientHistory: Boolean
-        get() = status == OrderStatus.DELIVERED || status == OrderStatus.CANCELLED
+    val canHideFromClientList: Boolean
+        get() = status == OrderStatus.CANCELLED &&
+            cancellationStatus != CancellationRequestStatus.PENDING
 
     val isEditableByClient: Boolean
-        get() = status != OrderStatus.DELIVERED &&
-            status != OrderStatus.CANCELLED &&
+        get() = status == OrderStatus.PENDING &&
             cancellationStatus != CancellationRequestStatus.PENDING &&
             cancellationStatus != CancellationRequestStatus.APPROVED
 
@@ -171,7 +240,7 @@ data class Order(
             OrderStatus.CONFIRMED -> 1
             OrderStatus.PROCESSING -> 2
             OrderStatus.SHIPPED -> 3
-            OrderStatus.DELIVERED -> 4
+            OrderStatus.DELIVERED, OrderStatus.COMPLETED -> 4
             OrderStatus.CANCELLED -> -1
         }
 

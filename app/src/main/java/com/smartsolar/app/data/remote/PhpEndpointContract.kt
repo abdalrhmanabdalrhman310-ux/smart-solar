@@ -45,6 +45,7 @@ object PhpEndpointContract {
     const val ACTION_CANCEL = "cancel"
     const val ACTION_REQUEST_CANCEL = "request_cancel"
     const val ACTION_MARK_ALL_READ = "mark_all_read"
+    const val ACTION_RATE_SELLER = "rate_seller"
 
     data class EndpointSpec(
         val phpFile: String,
@@ -80,25 +81,25 @@ object PhpEndpointContract {
             supportedMethods = "GET / POST (JSON / Multipart)",
             purposeArabic = "عرض المنتجات وتفاصيلها، البحث عبر q، جلب منتجات البائع عبر mine=1، إضافة/تعديل/حذف منتجات البائع",
             actionsSummary = "GET: ?category=&q=&mine=1 | POST: create / update / delete",
-            fieldsSummary = "البحث والتصفية: category, q, mine=1 | الاستجابة: seller_id, seller_name, store_name | للمنتج: id, name, description, category, price, stock, image, rating_avg, rating_count",
+            fieldsSummary = "البحث والتصفية: category, q, mine=1 | الاستجابة: seller_id, seller_name, store_name, seller_rating_avg, seller_rating_count | للمنتج: id, name, description, category, price, stock, wattage, warranty, status, image, rating_avg, rating_count",
             authRequirement = "العرض: متاح للجميع | mine=1 والتعديل والحذف: يتطلب حساب بائع مفعل",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"products\": [...]}}",
             expectedErrors = "400، 401، 403، 404",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "تمت مطابقة معامل البحث q ومعامل منتجات البائع mine=1 وحقول seller_id/seller_name/store_name مع PHP."
+            requiresPhpConfirmationNote = "تمت مطابقة معامل البحث q ومعامل منتجات البائع mine=1 وحقول المنتج والبائع وتقييمات البائع مع PHP."
         ),
         EndpointSpec(
             phpFile = FILE_ORDERS,
             mysqlTables = "orders, order_items, products",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "إنشاء طلب شراء من السلة، التحقق من المخزون، متابعة المراحل من العميل، تعديل أو طلب إلغاء، وأرشفة الطلبات المكتملة/الملغاة من سجل العميل",
-            actionsSummary = "GET: جلب الطلبات | POST: create / update / update_status / request_cancel / archive / delete",
-            fieldsSummary = "shipping_address, phone, notes, items[{product_id, quantity}], cancellation_reason | الاستجابة: user_id, customer_name, customer_phone, seller_total, status_history[], cancellation_status, cancellation_admin_note",
+            purposeArabic = "إنشاء طلب شراء من السلة، التحقق من المخزون، جلب التفاصيل، متابعة المراحل، التعديل في pending، طلب الإلغاء، ومتابعة حالة التقييم",
+            actionsSummary = "GET: list / ?action=detail&id= | POST: create / update / update_status / request_cancel",
+            fieldsSummary = "shipping_address, phone, notes, items[{product_id, quantity}], cancellation_reason | الاستجابة: user_id, seller_id, seller_name, customer_name, customer_phone, seller_total, can_rate, is_rated, status_history[], cancellation_status",
             authRequirement = "يتطلب تسجيل دخول (عميل للشراء والمتابعة وطلب الإلغاء، أو بائع لطلبات متجره)",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"orders\": [...], \"total_sales\": ...}}",
             expectedErrors = "400 (نقص مخزون أو حقول)، 401، 403",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "يُرسل التطبيق action=archive (ثم delete عند عدم دعم archive) فقط للطلبات المكتملة أو الملغاة لإخفائها عن العميل دون مسح السجل الإداري."
+            requiresPhpConfirmationNote = "الطلبات الملغاة تُخفى محلياً في قائمة العميل دون حذف السجل الإداري من قاعدة البيانات، والتعديل يتم عبر shipping_address و notes في حالة pending."
         ),
         EndpointSpec(
             phpFile = FILE_INSTALLATIONS,
@@ -154,16 +155,16 @@ object PhpEndpointContract {
         ),
         EndpointSpec(
             phpFile = FILE_RATINGS,
-            mysqlTables = "ratings, engineers, installations, maintenance",
-            supportedMethods = "POST (JSON)",
-            purposeArabic = "إرسال تقييم العميل للمهندس (POST عبر request_id و service_type) وتُقرأ قائمة التقييمات من engineers.php",
-            actionsSummary = "POST: create",
-            fieldsSummary = "engineer_id, request_id, service_type, stars, comment | الاستجابة: rating_avg, rating_count",
-            authRequirement = "التقييم: يتطلب حساب عميل مكتمل/محلول الطلب",
-            expectedResponse = "{\"ok\": true, \"message\": \"...\", \"data\": {\"rating_avg\": ..., \"rating_count\": ...}}",
-            expectedErrors = "400، 401، 409 (تقييم مكرر)",
+            mysqlTables = "ratings, seller_ratings, engineers, users, orders, installations, maintenance",
+            supportedMethods = "GET / POST (JSON)",
+            purposeArabic = "عرض وإرسال تقييمات البائعين (seller_id / rate_seller) وإرسال تقييمات المهندسين (request_id و service_type)",
+            actionsSummary = "GET: ?seller_id=ID | POST: create (للمهندس) | POST: action=rate_seller (للبائع)",
+            fieldsSummary = "المهندس: engineer_id, request_id, service_type, stars, comment | البائع: action=rate_seller, seller_id, order_id, stars, comment | الاستجابة: seller_id, seller_name, rating_avg, rating_count, ratings[]",
+            authRequirement = "العرض: متاح للجميع | الإرسال: يتطلب حساب عميل مكتمل الطلب",
+            expectedResponse = "{\"ok\": true, \"message\": \"...\", \"data\": {\"rating_avg\": ..., \"rating_count\": ..., \"ratings\": [...]}}",
+            expectedErrors = "400، 401، 403، 409 (تقييم مكرر)",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "ratings.php مخصص لإرسال التقييمات (POST فقط) وتُجلب المراجعات من حقل ratings في engineers.php."
+            requiresPhpConfirmationNote = "يدعم GET ?seller_id= و POST action=rate_seller للبائعين، وإرسال تقييم المهندس عبر request_id."
         ),
         EndpointSpec(
             phpFile = FILE_PRODUCT_RATINGS,
@@ -197,12 +198,12 @@ object PhpEndpointContract {
             supportedMethods = "GET",
             purposeArabic = "جلب إعدادات المنصة العامة وفحص الاتصال بالخادم",
             actionsSummary = "GET",
-            fieldsSummary = "site_name, require_engineer_approval, require_vendor_approval, require_commercial_register, currency",
+            fieldsSummary = "site_name, site_email, site_phone, site_address, require_engineer_approval, require_vendor_approval, require_commercial_register, currency, logo_url, background_url, dashboard_bg_url, footer_text",
             authRequirement = "مفتوحة لفحص الاتصال",
             expectedResponse = "{\"ok\": true, \"data\": {...}}",
             expectedErrors = "404 / 500",
-            isConfirmedBySpec = false,
-            requiresPhpConfirmationNote = "يُستخدم للتحقق من الاتصال وقراءة إعدادات المنصة."
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "يُستخدم للتحقق من الاتصال وقراءة إعدادات المنصة وبيانات التواصل والتذييل."
         ),
         EndpointSpec(
             phpFile = FILE_BOOTSTRAP,

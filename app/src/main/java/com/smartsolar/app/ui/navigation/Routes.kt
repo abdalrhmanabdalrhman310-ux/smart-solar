@@ -12,6 +12,7 @@ object Routes {
     const val CLIENT_HOME = "client_home"
     const val CLIENT_PRODUCTS = "client_products"
     const val CLIENT_PRODUCT_DETAIL = "client_product_detail"
+    const val CLIENT_SELLER_RATINGS = "client_seller_ratings/{sellerId}"
     const val CLIENT_CART = "client_cart"
     const val CLIENT_CHECKOUT = "client_checkout"
     const val CLIENT_ORDERS = "client_orders"
@@ -21,6 +22,8 @@ object Routes {
     const val CLIENT_MAINTENANCE_REQUEST = "client_maintenance_request"
     const val CLIENT_NOTIFICATIONS = "client_notifications"
     const val CLIENT_PROFILE = "client_profile"
+
+    fun clientSellerRatings(sellerId: Long): String = "client_seller_ratings/$sellerId"
 
     // Engineer Flow
     const val ENGINEER_HOME = "engineer_home"

@@ -227,12 +227,17 @@ data class ProductDto(
     @Json(name = "image_url") val imageUrl: String? = null,
     val image: String? = null,
     @Json(name = "is_featured") val isFeatured: Boolean? = null,
+    val wattage: String? = null,
+    val warranty: String? = null,
+    val status: String? = null,
     @Json(name = "created_at") val createdAt: String? = null,
     @Json(name = "average_rating") val averageRating: Double? = null,
     @Json(name = "rating_avg") val ratingAvg: Double? = null,
     val rating: Double? = null,
     @Json(name = "ratings_count") val ratingsCount: Int? = null,
     @Json(name = "rating_count") val ratingCount: Int? = null,
+    @Json(name = "seller_rating_avg") val sellerRatingAvg: Double? = null,
+    @Json(name = "seller_rating_count") val sellerRatingCount: Int? = null,
     val ratings: List<ProductRatingDto>? = null
 )
 
@@ -245,6 +250,10 @@ data class OrderItemDto(
     val id: Long? = null,
     @Json(name = "product_id") val productId: Long = 0L,
     @Json(name = "product_name") val productName: String? = null,
+    @Json(name = "seller_id") val sellerId: Long? = null,
+    @Json(name = "vendor_id") val vendorId: Long? = null,
+    @Json(name = "seller_name") val sellerName: String? = null,
+    @Json(name = "vendor_name") val vendorName: String? = null,
     val quantity: Int = 1,
     @Json(name = "unit_price") val unitPrice: Double? = null,
     val price: Double? = null,
@@ -274,10 +283,14 @@ data class OrderDto(
     @Json(name = "order_number") val orderNumber: String? = null,
     @Json(name = "client_id") val clientId: Long? = null,
     @Json(name = "user_id") val userId: Long? = null,
+    @Json(name = "seller_id") val sellerId: Long? = null,
+    @Json(name = "vendor_id") val vendorId: Long? = null,
+    @Json(name = "seller_name") val sellerName: String? = null,
     @Json(name = "client_name") val clientName: String? = null,
     @Json(name = "customer_name") val customerName: String? = null,
     @Json(name = "client_phone") val clientPhone: String? = null,
     @Json(name = "customer_phone") val customerPhone: String? = null,
+    val phone: String? = null,
     @Json(name = "shipping_address") val shippingAddress: String? = null,
     val address: String? = null,
     val notes: String? = null,
@@ -285,6 +298,8 @@ data class OrderDto(
     @Json(name = "seller_total") val sellerTotal: Double? = null,
     val total: Double? = null,
     val status: String? = null,
+    @Json(name = "can_rate") val canRate: Boolean? = null,
+    @Json(name = "is_rated") val isRated: Boolean? = null,
     @Json(name = "created_at") val createdAt: String? = null,
     @Json(name = "updated_at") val updatedAt: String? = null,
     @Json(name = "reviewed_at") val reviewedAt: String? = null,
@@ -329,9 +344,7 @@ data class UpdateOrderRequestDto(
     val action: String = "update",
     val id: Long,
     @Json(name = "shipping_address") val shippingAddress: String,
-    val phone: String,
-    val notes: String,
-    val items: List<CreateOrderItemRequestDto>
+    val notes: String
 )
 
 data class EngineerDto(
@@ -455,11 +468,11 @@ data class CreateInstallationRequestDto(
     @Json(name = "roof_type") val roofType: String,
     val address: String,
     val phone: String,
-    @Json(name = "preferred_date") val preferredDate: String,
+    @Json(name = "preferred_date") val preferredDate: String? = null,
     val notes: String,
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
     val description: String = notes,
-    @Json(name = "requested_date") val requestedDate: String = preferredDate,
+    @Json(name = "requested_date") val requestedDate: String? = preferredDate,
     @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
     @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
     @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto"
@@ -472,11 +485,11 @@ data class UpdateInstallationRequestDto(
     @Json(name = "roof_type") val roofType: String,
     val address: String,
     val phone: String,
-    @Json(name = "preferred_date") val preferredDate: String,
+    @Json(name = "preferred_date") val preferredDate: String? = null,
     val notes: String,
     @Json(name = "preferred_engineer_id") val preferredEngineerId: Long? = null,
     val description: String = notes,
-    @Json(name = "requested_date") val requestedDate: String = preferredDate,
+    @Json(name = "requested_date") val requestedDate: String? = preferredDate,
     @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
     @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
     @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto"
@@ -493,8 +506,8 @@ data class CreateMaintenanceRequestDto(
     @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
     @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
     @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto",
-    @Json(name = "preferred_date") val preferredDate: String = "",
-    @Json(name = "requested_date") val requestedDate: String = preferredDate
+    @Json(name = "preferred_date") val preferredDate: String? = null,
+    @Json(name = "requested_date") val requestedDate: String? = preferredDate
 )
 
 data class UpdateMaintenanceRequestDto(
@@ -509,8 +522,8 @@ data class UpdateMaintenanceRequestDto(
     @Json(name = "engineer_id") val engineerId: Long? = preferredEngineerId,
     @Json(name = "auto_assign") val autoAssign: Boolean = (preferredEngineerId == null || preferredEngineerId <= 0L),
     @Json(name = "assignment_mode") val assignmentMode: String = if (preferredEngineerId != null && preferredEngineerId > 0L) "manual" else "auto",
-    @Json(name = "preferred_date") val preferredDate: String = "",
-    @Json(name = "requested_date") val requestedDate: String = preferredDate
+    @Json(name = "preferred_date") val preferredDate: String? = null,
+    @Json(name = "requested_date") val requestedDate: String? = preferredDate
 )
 
 data class UpdateTaskStatusRequestDto(
@@ -629,6 +642,56 @@ data class SubmitRatingRequestDto(
     val comment: String
 )
 
+data class SellerReviewDto(
+    val id: Long = 0L,
+    @Json(name = "seller_id") val sellerId: Long? = null,
+    @Json(name = "order_id") val orderId: Long? = null,
+    @Json(name = "client_id") val clientId: Long? = null,
+    @Json(name = "user_id") val userId: Long? = null,
+    @Json(name = "customer_name") val customerName: String? = null,
+    @Json(name = "client_name") val clientName: String? = null,
+    @Json(name = "user_name") val userName: String? = null,
+    val stars: Int? = null,
+    val rating: Int? = null,
+    val comment: String? = null,
+    val review: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null
+)
+
+data class SellerRatingsPayloadDto(
+    @Json(name = "seller_id") val sellerId: Long? = null,
+    @Json(name = "seller_name") val sellerName: String? = null,
+    @Json(name = "store_name") val storeName: String? = null,
+    @Json(name = "rating_avg") val ratingAvg: Double? = null,
+    @Json(name = "average_rating") val averageRating: Double? = null,
+    @Json(name = "rating_count") val ratingCount: Int? = null,
+    @Json(name = "ratings_count") val ratingsCount: Int? = null,
+    val ratings: List<SellerReviewDto>? = null,
+    val reviews: List<SellerReviewDto>? = null,
+    val items: List<SellerReviewDto>? = null
+)
+
+data class SubmitSellerRatingRequestDto(
+    val action: String = PhpEndpointContract.ACTION_RATE_SELLER,
+    @Json(name = "seller_id") val sellerId: Long,
+    @Json(name = "order_id") val orderId: Long,
+    val stars: Int,
+    val comment: String
+)
+
+data class SellerRatingSubmitResultDto(
+    val id: Long? = null,
+    @Json(name = "seller_id") val sellerId: Long? = null,
+    @Json(name = "seller_name") val sellerName: String? = null,
+    @Json(name = "order_id") val orderId: Long? = null,
+    val stars: Int? = null,
+    val comment: String? = null,
+    @Json(name = "rating_avg") val ratingAvg: Double? = null,
+    @Json(name = "average_rating") val averageRating: Double? = null,
+    @Json(name = "rating_count") val ratingCount: Int? = null,
+    @Json(name = "ratings_count") val ratingsCount: Int? = null
+)
+
 data class NotificationDto(
     val id: Long = 0L,
     val title: String? = null,
@@ -653,10 +716,17 @@ data class MarkNotificationReadRequestDto(
 
 data class PlatformSettingsDto(
     @Json(name = "site_name") val siteName: String? = null,
+    @Json(name = "site_email") val siteEmail: String? = null,
+    @Json(name = "site_phone") val sitePhone: String? = null,
+    @Json(name = "site_address") val siteAddress: String? = null,
     @Json(name = "require_engineer_approval") val requireEngineerApproval: Boolean? = null,
     @Json(name = "require_vendor_approval") val requireVendorApproval: Boolean? = null,
     @Json(name = "require_commercial_register") val requireCommercialRegister: Boolean? = null,
-    val currency: String? = null
+    val currency: String? = null,
+    @Json(name = "logo_url") val logoUrl: String? = null,
+    @Json(name = "background_url") val backgroundUrl: String? = null,
+    @Json(name = "dashboard_bg_url") val dashboardBgUrl: String? = null,
+    @Json(name = "footer_text") val footerText: String? = null
 )
 
 data class GenericActionRequestDto(

@@ -77,6 +77,9 @@ class AppSessionViewModel(
     private val _profileActionState = MutableStateFlow<NetworkResult<UserSession>?>(null)
     val profileActionState: StateFlow<NetworkResult<UserSession>?> = _profileActionState.asStateFlow()
 
+    private val _platformSettings = MutableStateFlow<PlatformSettingsDto?>(null)
+    val platformSettings: StateFlow<PlatformSettingsDto?> = _platformSettings.asStateFlow()
+
     init {
         viewModelScope.launch {
             networkFactory.sessionExpiredEvents.collect {
@@ -86,6 +89,28 @@ class AppSessionViewModel(
                 }
             }
         }
+        refreshPlatformSettings()
+    }
+
+    fun refreshPlatformSettings() {
+        viewModelScope.launch {
+            when (val res = servicesRepository.testServerConnection()) {
+                is NetworkResult.Success -> {
+                    res.data?.let { dto ->
+                        _platformSettings.value = resolveSettingsAssets(dto)
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun resolveSettingsAssets(dto: PlatformSettingsDto): PlatformSettingsDto {
+        return dto.copy(
+            logoUrl = dto.logoUrl?.let { networkFactory.resolveAssetUrl(it) },
+            backgroundUrl = dto.backgroundUrl?.let { networkFactory.resolveAssetUrl(it) },
+            dashboardBgUrl = dto.dashboardBgUrl?.let { networkFactory.resolveAssetUrl(it) }
+        )
     }
 
     fun consumeSessionExpiredMessage() {
@@ -102,6 +127,7 @@ class AppSessionViewModel(
         viewModelScope.launch {
             sessionPreferences.saveServerConfig(baseUrl, timeoutSeconds)
             _connectionTestState.value = ConnectionTestState.Idle
+            refreshPlatformSettings()
         }
     }
 
@@ -122,9 +148,13 @@ class AppSessionViewModel(
             _connectionTestState.value = ConnectionTestState.Testing
             when (val res = servicesRepository.testServerConnection()) {
                 is NetworkResult.Success -> {
+                    val resolved = res.data?.let { resolveSettingsAssets(it) }
+                    if (resolved != null) {
+                        _platformSettings.value = resolved
+                    }
                     _connectionTestState.value = ConnectionTestState.Success(
                         message = res.message.ifBlank { "تم الاتصال بالخادم بنجاح" },
-                        settings = res.data
+                        settings = resolved ?: res.data
                     )
                 }
                 is NetworkResult.Error -> {

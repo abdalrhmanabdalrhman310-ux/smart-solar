@@ -193,8 +193,9 @@ data class ServiceTask(
             cancellationStatus != CancellationRequestStatus.PENDING &&
             cancellationStatus != CancellationRequestStatus.APPROVED
 
-    val canDeleteFromClientHistory: Boolean
-        get() = status == TaskStatus.COMPLETED || status == TaskStatus.CANCELLED
+    val canHideFromClientList: Boolean
+        get() = status == TaskStatus.CANCELLED &&
+            cancellationStatus != CancellationRequestStatus.PENDING
 
     fun buildTrackingSteps(): List<TrackingStepUi> {
         val historyByStatus = statusHistory.associateBy { it.status.trim().lowercase() }

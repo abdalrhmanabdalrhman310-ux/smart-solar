@@ -25,6 +25,8 @@ import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.ProductRating
 import com.smartsolar.app.domain.model.ProductRatingsSummary
 import com.smartsolar.app.domain.model.SavedSolarDesign
+import com.smartsolar.app.domain.model.SellerRatingSubmitResult
+import com.smartsolar.app.domain.model.SellerRatingsSummary
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.SolarAssumptions
@@ -78,7 +80,24 @@ class ClientViewModel(
     private val _locallyRatedProductOrderKeys = MutableStateFlow<Set<String>>(emptySet())
     val locallyRatedProductOrderKeys: StateFlow<Set<String>> = _locallyRatedProductOrderKeys.asStateFlow()
 
+    private val _selectedSellerInfo = MutableStateFlow<Pair<Long, String>?>(null)
+    val selectedSellerInfo: StateFlow<Pair<Long, String>?> = _selectedSellerInfo.asStateFlow()
+
+    private val _sellerRatingsState = MutableStateFlow<NetworkResult<SellerRatingsSummary>?>(null)
+    val sellerRatingsState: StateFlow<NetworkResult<SellerRatingsSummary>?> = _sellerRatingsState.asStateFlow()
+
+    private val _sellerRatingSubmitState = MutableStateFlow<NetworkResult<SellerRatingSubmitResult>?>(null)
+    val sellerRatingSubmitState: StateFlow<NetworkResult<SellerRatingSubmitResult>?> = _sellerRatingSubmitState.asStateFlow()
+
+    private val _locallyRatedSellerOrderIds = MutableStateFlow<Set<Long>>(emptySet())
+    val locallyRatedSellerOrderIds: StateFlow<Set<Long>> = _locallyRatedSellerOrderIds.asStateFlow()
+
     private var productsLoadJob: Job? = null
+    private var hiddenKeysJob: Job? = null
+    private var currentClientUserId: Long = 0L
+
+    private val _activeHiddenKeys = MutableStateFlow<Set<String>>(emptySet())
+    val activeHiddenKeys: StateFlow<Set<String>> = _activeHiddenKeys.asStateFlow()
 
     // Cart
     val cartItems: StateFlow<List<CartItem>> = sessionPreferences.cartItemsFlow
@@ -96,6 +115,9 @@ class ClientViewModel(
     // Orders & Service Requests
     private val _ordersState = MutableStateFlow<NetworkResult<List<Order>>>(NetworkResult.Loading)
     val ordersState: StateFlow<NetworkResult<List<Order>>> = _ordersState.asStateFlow()
+
+    private val _orderDetailForEdit = MutableStateFlow<NetworkResult<Order>?>(null)
+    val orderDetailForEdit: StateFlow<NetworkResult<Order>?> = _orderDetailForEdit.asStateFlow()
 
     private val _orderActionState = MutableStateFlow<NetworkResult<Unit>?>(null)
     val orderActionState: StateFlow<NetworkResult<Unit>?> = _orderActionState.asStateFlow()
@@ -190,6 +212,35 @@ class ClientViewModel(
 
     private val _notificationActionState = MutableStateFlow<NetworkResult<Unit>?>(null)
     val notificationActionState: StateFlow<NetworkResult<Unit>?> = _notificationActionState.asStateFlow()
+
+    fun bindClientUser(userId: Long) {
+        if (currentClientUserId == userId && (hiddenKeysJob?.isActive == true || userId <= 0L)) return
+        currentClientUserId = userId
+        hiddenKeysJob?.cancel()
+        if (userId <= 0L) {
+            _activeHiddenKeys.value = emptySet()
+            return
+        }
+        hiddenKeysJob = viewModelScope.launch {
+            sessionPreferences.hiddenCancelledKeysFlow(userId).collect { keys ->
+                _activeHiddenKeys.value = keys
+                val curOrders = (_ordersState.value as? NetworkResult.Success)?.data
+                if (curOrders != null) {
+                    _ordersState.value = NetworkResult.Success(
+                        curOrders.filterNot { SessionPreferencesManager.hiddenOrderKey(it.id) in keys }
+                    )
+                }
+                val curTasks = (_serviceTasksState.value as? NetworkResult.Success)?.data
+                if (curTasks != null) {
+                    _serviceTasksState.value = NetworkResult.Success(
+                        curTasks.filterNot {
+                            SessionPreferencesManager.hiddenServiceKey(it.serviceType.apiValue, it.id) in keys
+                        }
+                    )
+                }
+            }
+        }
+    }
 
     fun loadHomeData(isAuthenticated: Boolean = true) {
         loadProducts()
@@ -289,7 +340,7 @@ class ClientViewModel(
     fun hasDeliveredPurchase(productId: Long): Boolean {
         val orders = (_ordersState.value as? NetworkResult.Success)?.data.orEmpty()
         return orders.any { order ->
-            order.status == OrderStatus.DELIVERED &&
+            order.status.isFinished &&
                 order.items.any { it.productId == productId }
         }
     }
@@ -297,7 +348,7 @@ class ClientViewModel(
     fun findEligibleOrderIdForProductRating(productId: Long, currentUserId: Long = 0L): Long? {
         val orders = (_ordersState.value as? NetworkResult.Success)?.data.orEmpty()
         val deliveredOrders = orders.filter { order ->
-            order.status == OrderStatus.DELIVERED &&
+            order.status.isFinished &&
                 order.items.any { it.productId == productId } &&
                 (currentUserId <= 0L || order.clientId <= 0L || order.clientId == currentUserId)
         }
@@ -330,6 +381,7 @@ class ClientViewModel(
                 _locallyRatedProductOrderKeys.value = _locallyRatedProductOrderKeys.value + key
                 loadProductRatings(productId)
                 loadProducts()
+                loadNotifications()
             }
             _productRatingSubmitState.value = res
         }
@@ -337,6 +389,127 @@ class ClientViewModel(
 
     fun clearProductRatingSubmitState() {
         _productRatingSubmitState.value = null
+    }
+
+    fun selectSellerForRatings(sellerId: Long, sellerName: String) {
+        if (sellerId <= 0L) return
+        _selectedSellerInfo.value = sellerId to sellerName
+        loadSellerRatings(sellerId)
+    }
+
+    fun loadSellerRatings(sellerId: Long) {
+        if (sellerId <= 0L) return
+        viewModelScope.launch {
+            _sellerRatingsState.value = NetworkResult.Loading
+            val res = catalogRepository.fetchSellerRatings(sellerId)
+            if (res is NetworkResult.Success) {
+                val summary = res.data
+                if (summary.sellerName.isNotBlank()) {
+                    _selectedSellerInfo.value = sellerId to summary.sellerName
+                }
+                _selectedProduct.value = _selectedProduct.value?.let { current ->
+                    if (current.vendorId == sellerId) {
+                        current.copy(
+                            sellerRatingAvg = summary.averageRating,
+                            sellerRatingCount = summary.ratingsCount,
+                            vendorName = current.vendorName.ifBlank { summary.sellerName }
+                        )
+                    } else current
+                }
+                val currentProducts = (_productsState.value as? NetworkResult.Success)?.data
+                if (currentProducts != null) {
+                    _productsState.value = NetworkResult.Success(
+                        currentProducts.map { prod ->
+                            if (prod.vendorId == sellerId) {
+                                prod.copy(
+                                    sellerRatingAvg = summary.averageRating,
+                                    sellerRatingCount = summary.ratingsCount
+                                )
+                            } else prod
+                        }
+                    )
+                }
+            }
+            _sellerRatingsState.value = res
+        }
+    }
+
+    fun submitSellerRating(
+        order: Order,
+        stars: Int,
+        comment: String
+    ) {
+        val sellerId = order.effectiveSellerId
+        if (sellerId <= 0L) {
+            _sellerRatingSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "لا تتوفر بيانات البائع لهذا الطلب."
+            )
+            return
+        }
+        if (order.isRated || order.id in _locallyRatedSellerOrderIds.value) {
+            _sellerRatingSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "تم تقييم البائع لهذا الطلب مسبقاً ولا يمكن تكرار التقييم."
+            )
+            return
+        }
+        if (!order.canRateSeller) {
+            _sellerRatingSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يتاح تقييم البائع بعد اكتمال الطلب فقط."
+            )
+            return
+        }
+        if (stars !in 1..5) {
+            _sellerRatingSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى اختيار تقييم من 1 إلى 5 نجوم."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _sellerRatingSubmitState.value = NetworkResult.Loading
+            val res = catalogRepository.submitSellerRating(
+                sellerId = sellerId,
+                orderId = order.id,
+                stars = stars,
+                comment = comment
+            )
+            if (res is NetworkResult.Success) {
+                _locallyRatedSellerOrderIds.value = _locallyRatedSellerOrderIds.value + order.id
+                val currentOrders = (_ordersState.value as? NetworkResult.Success)?.data
+                if (currentOrders != null) {
+                    _ordersState.value = NetworkResult.Success(
+                        currentOrders.map {
+                            if (it.id == order.id) it.copy(isRated = true, canRate = false) else it
+                        }
+                    )
+                }
+                val newAvg = res.data.averageRating
+                val newCount = res.data.ratingsCount
+                if (newAvg != null || newCount != null) {
+                    _selectedProduct.value = _selectedProduct.value?.let { current ->
+                        if (current.vendorId == sellerId) {
+                            current.copy(
+                                sellerRatingAvg = newAvg ?: current.sellerRatingAvg,
+                                sellerRatingCount = newCount ?: current.sellerRatingCount
+                            )
+                        } else current
+                    }
+                }
+                loadOrders()
+                loadNotifications()
+                if (_selectedSellerInfo.value?.first == sellerId) {
+                    loadSellerRatings(sellerId)
+                }
+            }
+            _sellerRatingSubmitState.value = res
+        }
+    }
+
+    fun clearSellerRatingSubmitState() {
+        _sellerRatingSubmitState.value = null
     }
 
     fun addToCart(product: Product, quantity: Int = 1) {
@@ -474,7 +647,13 @@ class ClientViewModel(
         viewModelScope.launch {
             _ordersState.value = NetworkResult.Loading
             when (val res = catalogRepository.fetchOrders("customer")) {
-                is NetworkResult.Success -> _ordersState.value = NetworkResult.Success(res.data.first)
+                is NetworkResult.Success -> {
+                    val hidden = _activeHiddenKeys.value
+                    val filtered = res.data.first.filterNot {
+                        SessionPreferencesManager.hiddenOrderKey(it.id) in hidden
+                    }
+                    _ordersState.value = NetworkResult.Success(filtered)
+                }
                 is NetworkResult.Error -> _ordersState.value = res
                 NetworkResult.Loading -> Unit
             }
@@ -484,16 +663,43 @@ class ClientViewModel(
     fun loadClientServiceRequests() {
         viewModelScope.launch {
             _serviceTasksState.value = NetworkResult.Loading
-            _serviceTasksState.value = servicesRepository.fetchServiceTasks("client")
+            when (val res = servicesRepository.fetchServiceTasks("client")) {
+                is NetworkResult.Success -> {
+                    val hidden = _activeHiddenKeys.value
+                    val filtered = res.data.filterNot {
+                        SessionPreferencesManager.hiddenServiceKey(it.serviceType.apiValue, it.id) in hidden
+                    }
+                    _serviceTasksState.value = NetworkResult.Success(filtered, res.message)
+                }
+                is NetworkResult.Error -> _serviceTasksState.value = res
+                NetworkResult.Loading -> Unit
+            }
         }
+    }
+
+    fun loadOrderForEdit(orderId: Long) {
+        viewModelScope.launch {
+            _orderDetailForEdit.value = NetworkResult.Loading
+            _orderDetailForEdit.value = catalogRepository.fetchOrderDetail(orderId)
+        }
+    }
+
+    fun clearOrderDetailForEdit() {
+        _orderDetailForEdit.value = null
     }
 
     fun updateClientOrder(
         order: Order,
         shippingAddress: String,
-        phone: String,
         notes: String
     ) {
+        if (!order.isEditableByClient) {
+            _orderActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يمكن تعديل الطلب فقط عندما يكون قيد الانتظار."
+            )
+            return
+        }
         if (shippingAddress.trim().length < 4) {
             _orderActionState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
@@ -501,18 +707,12 @@ class ClientViewModel(
             )
             return
         }
-        if (!YemenLocaleUtils.isValidYemeniPhone(phone)) {
-            _orderActionState.value = NetworkResult.Error(
-                NetworkErrorType.VALIDATION_ERROR,
-                "يرجى إدخال رقم هاتف يمني صحيح للتواصل (مثال: 777123456)."
-            )
-            return
-        }
         viewModelScope.launch {
             _orderActionState.value = NetworkResult.Loading
-            when (val res = catalogRepository.updateOrder(order.id, shippingAddress, YemenLocaleUtils.cleanPhone(phone), notes, order.items)) {
+            when (val res = catalogRepository.updateOrder(order.id, shippingAddress, notes)) {
                 is NetworkResult.Success -> {
                     loadOrders()
+                    loadNotifications()
                     _orderActionState.value = NetworkResult.Success(Unit, res.message)
                 }
                 is NetworkResult.Error -> _orderActionState.value = res
@@ -551,15 +751,29 @@ class ClientViewModel(
         }
     }
 
-    fun deleteClientOrder(orderId: Long) {
+    fun hideCancelledOrder(order: Order, userId: Long = currentClientUserId) {
+        if (!order.canHideFromClientList) {
+            _orderActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يمكن إخفاء الطلبات الملغاة فقط من قائمتك."
+            )
+            return
+        }
         viewModelScope.launch {
-            _orderActionState.value = NetworkResult.Loading
-            val res = catalogRepository.deleteOrder(orderId, allowCancelFallback = false)
-            if (res is NetworkResult.Success) {
-                loadOrders()
-                loadNotifications()
+            val effectiveUserId = userId.takeIf { it > 0L } ?: sessionPreferences.getCurrentSession().userId
+            val key = SessionPreferencesManager.hiddenOrderKey(order.id)
+            if (effectiveUserId > 0L) {
+                sessionPreferences.hideCancelledRecord(effectiveUserId, key)
             }
-            _orderActionState.value = res
+            _activeHiddenKeys.value = _activeHiddenKeys.value + key
+            val curOrders = (_ordersState.value as? NetworkResult.Success)?.data
+            if (curOrders != null) {
+                _ordersState.value = NetworkResult.Success(curOrders.filterNot { it.id == order.id })
+            }
+            _orderActionState.value = NetworkResult.Success(
+                Unit,
+                "تم إخفاء الطلب الملغى من قائمتك فقط، ويبقى محفوظاً في سجلات النظام."
+            )
         }
     }
 
@@ -568,16 +782,9 @@ class ClientViewModel(
     }
 
     fun loadServiceTaskForEdit(task: ServiceTask) {
-        _taskDetailForEdit.value = NetworkResult.Success(task)
         viewModelScope.launch {
-            when (val res = servicesRepository.fetchServiceTaskDetail(task.id, task.serviceType)) {
-                is NetworkResult.Success -> _taskDetailForEdit.value = res
-                is NetworkResult.Error -> {
-                    // Keep the already-loaded list record so editing works even if action=detail isn't exposed yet
-                    _taskDetailForEdit.value = NetworkResult.Success(task)
-                }
-                NetworkResult.Loading -> Unit
-            }
+            _taskDetailForEdit.value = NetworkResult.Loading
+            _taskDetailForEdit.value = servicesRepository.fetchServiceTaskDetail(task.id, task.serviceType)
         }
     }
 
@@ -640,7 +847,7 @@ class ClientViewModel(
             }
             YemenLocaleUtils.cleanPhone(phone)
         }
-        val effectiveDate = requestedDate.trim().ifBlank { defaultTomorrowDate() }
+        val effectiveDate = requestedDate.trim()
         val cleanEngId = preferredEngineerId?.takeIf { it > 0L }
         viewModelScope.launch {
             _serviceTaskActionState.value = NetworkResult.Loading
@@ -675,6 +882,7 @@ class ClientViewModel(
             when (res) {
                 is NetworkResult.Success -> {
                     loadClientServiceRequests()
+                    loadNotifications()
                     _serviceTaskActionState.value = NetworkResult.Success(Unit, res.message)
                 }
                 is NetworkResult.Error -> _serviceTaskActionState.value = res
@@ -713,19 +921,31 @@ class ClientViewModel(
         }
     }
 
-    fun deleteServiceTask(task: ServiceTask) {
+    fun hideCancelledServiceTask(task: ServiceTask, userId: Long = currentClientUserId) {
+        if (!task.canHideFromClientList) {
+            _serviceTaskActionState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يمكن إخفاء الطلبات الملغاة فقط من قائمتك."
+            )
+            return
+        }
         viewModelScope.launch {
-            _serviceTaskActionState.value = NetworkResult.Loading
-            val res = if (task.serviceType == ServiceType.INSTALLATION) {
-                servicesRepository.deleteInstallationRequest(task.id, allowCancelFallback = false)
-            } else {
-                servicesRepository.deleteMaintenanceRequest(task.id, allowCancelFallback = false)
+            val effectiveUserId = userId.takeIf { it > 0L } ?: sessionPreferences.getCurrentSession().userId
+            val key = SessionPreferencesManager.hiddenServiceKey(task.serviceType.apiValue, task.id)
+            if (effectiveUserId > 0L) {
+                sessionPreferences.hideCancelledRecord(effectiveUserId, key)
             }
-            if (res is NetworkResult.Success) {
-                loadClientServiceRequests()
-                loadNotifications()
+            _activeHiddenKeys.value = _activeHiddenKeys.value + key
+            val curTasks = (_serviceTasksState.value as? NetworkResult.Success)?.data
+            if (curTasks != null) {
+                _serviceTasksState.value = NetworkResult.Success(
+                    curTasks.filterNot { it.id == task.id && it.serviceType == task.serviceType }
+                )
             }
-            _serviceTaskActionState.value = res
+            _serviceTaskActionState.value = NetworkResult.Success(
+                Unit,
+                "تم إخفاء الطلب الملغى من قائمتك فقط، ويبقى محفوظاً في سجلات النظام."
+            )
         }
     }
 
@@ -1289,6 +1509,7 @@ class ClientViewModel(
             if (res is NetworkResult.Success) {
                 _locallyRatedServiceKeys.value = _locallyRatedServiceKeys.value + key
                 loadClientServiceRequests()
+                loadNotifications()
             }
             _ratingSubmitState.value = res
         }

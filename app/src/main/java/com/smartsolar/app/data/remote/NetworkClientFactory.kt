@@ -47,6 +47,14 @@ class ServerUrlNotConfiguredException : IOException("PHP Server URL is not confi
 
 class SessionExpiredException : IOException("Session expired")
 
+class PhpNonJsonResponseException(
+    val httpCode: Int,
+    val contentType: String,
+    val endpoint: String,
+    val isHtml: Boolean,
+    val preview: String
+) : IOException("Non-JSON response from $endpoint (HTTP $httpCode, $contentType)")
+
 /**
  * Lenient Moshi adapters for PHP/MySQL JSON output where numeric and boolean fields
  * are frequently serialized as strings ("42", "185.50", "1", "0") or 0/1 ints.
@@ -340,9 +348,55 @@ class NetworkClientFactory(
         val response = chain.proceed(chain.request())
         val body = response.body ?: return@Interceptor response
         val contentType = body.contentType()
+        val contentTypeText = contentType?.toString().orEmpty()
         val rawString = body.string()
+        val path = response.request.url.encodedPath
+        val endpointName = path.substringAfterLast('/').ifBlank { path }
+
+        if (response.isSuccessful && !path.endsWith(PhpEndpointContract.FILE_BOOTSTRAP)) {
+            val clean = rawString.trimStart('\uFEFF').trim()
+            if (clean.isEmpty()) {
+                runCatching {
+                    android.util.Log.w(
+                        "SmartSolarNet",
+                        "Empty JSON response from endpoint=$endpointName http=${response.code} contentType=$contentTypeText"
+                    )
+                }
+                throw PhpNonJsonResponseException(
+                    httpCode = response.code,
+                    contentType = contentTypeText,
+                    endpoint = endpointName,
+                    isHtml = false,
+                    preview = ""
+                )
+            }
+            if (!clean.startsWith("{") && !clean.startsWith("[")) {
+                val recoveredJson = extractTrailingJsonIfValid(clean)
+                val looksHtml = looksLikeHtmlPayload(clean)
+                val safePreview = sanitizeLogSnippet(clean)
+                runCatching {
+                    android.util.Log.w(
+                        "SmartSolarNet",
+                        "Non-JSON response on endpoint=$endpointName http=${response.code} contentType=$contentTypeText isHtml=$looksHtml recoveredJson=${recoveredJson != null} preview=$safePreview"
+                    )
+                }
+                if (recoveredJson != null) {
+                    val normalized = normalizePhpJsonBody(path = path, rawBody = recoveredJson)
+                    val newBody = normalized.toResponseBody(contentType ?: "application/json; charset=utf-8".toMediaTypeOrNull())
+                    return@Interceptor response.newBuilder().body(newBody).build()
+                }
+                throw PhpNonJsonResponseException(
+                    httpCode = response.code,
+                    contentType = contentTypeText,
+                    endpoint = endpointName,
+                    isHtml = looksHtml,
+                    preview = safePreview
+                )
+            }
+        }
+
         val normalized = normalizePhpJsonBody(
-            path = response.request.url.encodedPath,
+            path = path,
             rawBody = rawString
         )
         val newBody = normalized.toResponseBody(contentType ?: "application/json; charset=utf-8".toMediaTypeOrNull())
@@ -493,6 +547,19 @@ class NetworkClientFactory(
                 technicalDetail = e.localizedMessage.orEmpty(),
                 phpEndpoint = endpointName
             )
+        } catch (e: PhpNonJsonResponseException) {
+            val userMsg = when {
+                e.preview.isBlank() -> "أعاد الخادم استجابة فارغة من $endpointName (HTTP ${e.httpCode})."
+                e.isHtml -> "أعاد الخادم صفحة HTML بدلاً من JSON في $endpointName (HTTP ${e.httpCode}). يرجى التحقق من سجل أخطاء PHP أو صحة الرابط."
+                else -> "أعاد الخادم استجابة غير متوقعة في $endpointName (ليست JSON صالحاً، HTTP ${e.httpCode})."
+            }
+            NetworkResult.Error(
+                type = NetworkErrorType.INVALID_SERVER_RESPONSE,
+                arabicMessage = userMsg,
+                technicalDetail = "HTTP ${e.httpCode} | ${e.contentType.ifBlank { "no-content-type" }} | ${e.preview}".take(240),
+                phpEndpoint = endpointName,
+                needsPhpConfirmation = needsPhpConfirmation
+            )
         } catch (e: JsonDataException) {
             NetworkResult.Error(
                 type = NetworkErrorType.INVALID_SERVER_RESPONSE,
@@ -511,9 +578,19 @@ class NetworkClientFactory(
             )
         } catch (e: HttpException) {
             val rawErrorBody = runCatching { e.response()?.errorBody()?.string() }.getOrNull().orEmpty()
+            val errorContentType = runCatching { e.response()?.errorBody()?.contentType()?.toString() }.getOrNull().orEmpty()
             val extracted = extractServerErrorDetails(rawErrorBody)
             val serverMsg = extracted.message
-            val detail = rawErrorBody.take(300).ifBlank { "HTTP ${e.code()} ${e.message()}" }
+            val isHtmlError = looksLikeHtmlPayload(rawErrorBody)
+            if (isHtmlError) {
+                runCatching {
+                    android.util.Log.w(
+                        "SmartSolarNet",
+                        "HTTP ${e.code()} HTML error on endpoint=$endpointName contentType=$errorContentType preview=${sanitizeLogSnippet(rawErrorBody)}"
+                    )
+                }
+            }
+            val detail = sanitizeLogSnippet(rawErrorBody).ifBlank { "HTTP ${e.code()} ${e.message()}" }
 
             if (e.code() == 401 || extracted.sessionExpired) {
                 _sessionExpiredEvents.tryEmit(Unit)
@@ -530,6 +607,8 @@ class NetworkClientFactory(
                     type = NetworkErrorType.VALIDATION_ERROR,
                     arabicMessage = if (serverMsg.isNotBlank()) {
                         "$serverMsg (رمز ${e.code()})"
+                    } else if (isHtmlError) {
+                        "أعاد الخادم صفحة خطأ HTML في $endpointName (رمز ${e.code()})."
                     } else {
                         "طلب غير مكتمل أو بيانات غير صالحة (رمز ${e.code()}) أثناء الاتصال بـ $endpointName."
                     },
@@ -558,6 +637,8 @@ class NetworkClientFactory(
                     type = NetworkErrorType.SERVER_ERROR,
                     arabicMessage = if (serverMsg.isNotBlank()) {
                         "$serverMsg (رمز ${e.code()})"
+                    } else if (isHtmlError) {
+                        "خطأ HTML من خادم PHP في $endpointName (رمز HTTP ${e.code()}). يرجى فحص سجل الخادم."
                     } else {
                         "خطأ من الخادم (رمز ${e.code()}) أثناء الاتصال بـ $endpointName."
                     },
@@ -683,7 +764,8 @@ class NetworkClientFactory(
                                     )
                                     listOf(
                                         "total_sales", "average_rating", "rating_avg",
-                                        "ratings_count", "rating_count", "unread_count"
+                                        "ratings_count", "rating_count", "unread_count",
+                                        "seller_id", "seller_name", "store_name", "product_id"
                                     ).forEach { metaKey ->
                                         if (mutableObj.containsKey(metaKey)) {
                                             wrapper[metaKey] = mutableObj[metaKey]
@@ -707,19 +789,29 @@ class NetworkClientFactory(
                                     }
                                     mutableObj["data"] = wrapper
                                     modified = true
-                                } else if (path.endsWith(PhpEndpointContract.FILE_SETTINGS) && mutableObj.containsKey("site_name")) {
-                                    val wrapper = mutableMapOf<String, Any?>()
-                                    listOf(
+                                } else if (path.endsWith(PhpEndpointContract.FILE_SETTINGS)) {
+                                    val settingsKeys = listOf(
                                         "site_name",
+                                        "site_email",
+                                        "site_phone",
+                                        "site_address",
                                         "require_engineer_approval",
                                         "require_vendor_approval",
                                         "require_commercial_register",
-                                        "currency"
-                                    ).forEach { key ->
-                                        if (mutableObj.containsKey(key)) wrapper[key] = mutableObj[key]
+                                        "currency",
+                                        "logo_url",
+                                        "background_url",
+                                        "dashboard_bg_url",
+                                        "footer_text"
+                                    )
+                                    if (settingsKeys.any { mutableObj.containsKey(it) }) {
+                                        val wrapper = mutableMapOf<String, Any?>()
+                                        settingsKeys.forEach { key ->
+                                            if (mutableObj.containsKey(key)) wrapper[key] = mutableObj[key]
+                                        }
+                                        mutableObj["data"] = wrapper
+                                        modified = true
                                     }
-                                    mutableObj["data"] = wrapper
-                                    modified = true
                                 }
                             }
                         }
@@ -728,6 +820,38 @@ class NetworkClientFactory(
                     else -> clean
                 }
             }.getOrDefault(clean)
+        }
+
+        internal fun looksLikeHtmlPayload(rawBody: String): Boolean {
+            val trimmed = rawBody.trimStart('\uFEFF').trim()
+            if (trimmed.isEmpty()) return false
+            val lower = trimmed.take(300).lowercase()
+            return trimmed.startsWith("<") ||
+                lower.contains("<!doctype html") ||
+                lower.contains("<html") ||
+                lower.contains("<br") ||
+                lower.contains("<b>fatal error") ||
+                lower.contains("<b>warning") ||
+                lower.contains("<b>notice") ||
+                lower.contains("<b>parse error")
+        }
+
+        internal fun sanitizeLogSnippet(rawBody: String): String {
+            return rawBody.trimStart('\uFEFF')
+                .replace(Regex("<[^>]*>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(180)
+        }
+
+        internal fun extractTrailingJsonIfValid(rawBody: String): String? {
+            val objIdx = rawBody.indexOf('{')
+            val arrIdx = rawBody.indexOf('[')
+            val startIdx = listOf(objIdx, arrIdx).filter { it >= 0 }.minOrNull() ?: return null
+            if (startIdx == 0) return rawBody
+            val candidate = rawBody.substring(startIdx).trim()
+            val parsed = runCatching { genericJsonAdapter.fromJson(candidate) }.getOrNull()
+            return if (parsed is Map<*, *> || parsed is List<*>) candidate else null
         }
 
         internal data class ExtractedServerError(

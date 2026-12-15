@@ -432,7 +432,7 @@ class PhpApiParsingTest {
         assertEquals(com.smartsolar.app.domain.model.OrderStatus.PROCESSING, com.smartsolar.app.domain.model.OrderStatus.fromApi("processing"))
         assertEquals(com.smartsolar.app.domain.model.OrderStatus.SHIPPED, com.smartsolar.app.domain.model.OrderStatus.fromApi("shipped"))
         assertEquals(com.smartsolar.app.domain.model.OrderStatus.DELIVERED, com.smartsolar.app.domain.model.OrderStatus.fromApi("delivered"))
-        assertEquals(com.smartsolar.app.domain.model.OrderStatus.DELIVERED, com.smartsolar.app.domain.model.OrderStatus.fromApi("completed"))
+        assertEquals(com.smartsolar.app.domain.model.OrderStatus.COMPLETED, com.smartsolar.app.domain.model.OrderStatus.fromApi("completed"))
         assertEquals(com.smartsolar.app.domain.model.OrderStatus.CANCELLED, com.smartsolar.app.domain.model.OrderStatus.fromApi("cancelled"))
 
         val sellerOrdersRaw = """{"ok":true,"seller_orders":[{"id":"51","order_number":"ORD-51","customer_name":"سعيد","seller_total":"95000","status":"shipped"}],"total_sales":"95000"}"""
@@ -569,13 +569,14 @@ class PhpApiParsingTest {
         assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[3].state)
         assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[4].state)
         assertTrue(confirmedOrder.canRequestCancellation)
-        assertFalse(confirmedOrder.canDeleteFromClientHistory)
-        assertTrue(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.DELIVERED).canDeleteFromClientHistory)
-        assertTrue(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.CANCELLED).canDeleteFromClientHistory)
+        assertFalse(confirmedOrder.canHideFromClientList)
+        assertFalse(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.DELIVERED).canHideFromClientList)
+        assertFalse(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.COMPLETED).canHideFromClientList)
+        assertTrue(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.CANCELLED).canHideFromClientList)
 
-        assertFalse(awaitingTask.canDeleteFromClientHistory)
-        assertTrue(completedTask.canDeleteFromClientHistory)
-        assertTrue(awaitingTask.copy(status = com.smartsolar.app.domain.model.TaskStatus.CANCELLED).canDeleteFromClientHistory)
+        assertFalse(awaitingTask.canHideFromClientList)
+        assertFalse(completedTask.canHideFromClientList)
+        assertTrue(awaitingTask.copy(status = com.smartsolar.app.domain.model.TaskStatus.CANCELLED).canHideFromClientList)
     }
 
     @Test
@@ -639,5 +640,112 @@ class PhpApiParsingTest {
         assertEquals(1, parsedDesign?.data?.appliances?.size)
         assertEquals("ثلاجة", parsedDesign?.data?.appliances?.firstOrNull()?.name)
         assertEquals(12.0, parsedDesign?.data?.appliances?.firstOrNull()?.hours ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun `parses extended products, seller ratings, order rating flags, platform settings, and HTML helpers`() {
+        val prodJson = """
+            {
+              "ok": true,
+              "data": {
+                "products": [
+                  {
+                    "id": "18",
+                    "seller_id": "52",
+                    "seller_name": "مؤسسة الشمس الساطعة",
+                    "name": "لوح 600 واط",
+                    "category": "solar_panels",
+                    "price": "195000",
+                    "stock": "10",
+                    "wattage": "600W",
+                    "warranty": "12 سنة",
+                    "status": "unavailable",
+                    "seller_rating_avg": "4.6",
+                    "seller_rating_count": "14"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val prodParsed = moshi.adapter<ApiBaseResponse<ProductsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, ProductsPayloadDto::class.java)
+        ).fromJson(prodJson)
+        val prodDto = prodParsed?.data?.products?.firstOrNull()
+        assertNotNull(prodDto)
+        assertEquals("600W", prodDto?.wattage)
+        assertEquals("12 سنة", prodDto?.warranty)
+        assertEquals("unavailable", prodDto?.status)
+        assertEquals(4.6, prodDto?.sellerRatingAvg ?: 0.0, 0.01)
+        assertEquals(14, prodDto?.sellerRatingCount)
+
+        val sellerRatingsRaw = """
+            {
+              "ok": true,
+              "seller_id": "52",
+              "seller_name": "مؤسسة الشمس الساطعة",
+              "rating_avg": "4.8",
+              "rating_count": "2",
+              "ratings": [
+                {"id": "1", "seller_id": "52", "order_id": "301", "customer_name": "سالم", "stars": "5", "comment": "شحن سريع", "created_at": "2026-12-10 09:00:00"}
+              ]
+            }
+        """.trimIndent()
+        val sellerNorm = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/ratings.php?seller_id=52", sellerRatingsRaw)
+        val sellerParsed = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.SellerRatingsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.SellerRatingsPayloadDto::class.java)
+        ).fromJson(sellerNorm)
+        assertEquals(52L, sellerParsed?.data?.sellerId)
+        assertEquals("مؤسسة الشمس الساطعة", sellerParsed?.data?.sellerName)
+        assertEquals(4.8, sellerParsed?.data?.ratingAvg ?: 0.0, 0.01)
+        assertEquals(2, sellerParsed?.data?.ratingCount)
+        assertEquals("شحن سريع", sellerParsed?.data?.ratings?.firstOrNull()?.comment)
+
+        val orderCompleted = com.smartsolar.app.domain.model.Order(
+            id = 301L,
+            orderNumber = "ORD-301",
+            sellerId = 52L,
+            sellerName = "مؤسسة الشمس الساطعة",
+            totalAmount = 195000.0,
+            status = com.smartsolar.app.domain.model.OrderStatus.COMPLETED,
+            canRate = true,
+            isRated = false,
+            createdAt = "2026-12-09 10:00:00"
+        )
+        assertTrue(orderCompleted.canRateSeller)
+        assertFalse(orderCompleted.isEditableByClient)
+        assertFalse(orderCompleted.copy(isRated = true).canRateSeller)
+        assertTrue(orderCompleted.status.isFinished)
+
+        val settingsRaw = """
+            {
+              "ok": true,
+              "site_name": "Smart Solar Yemen",
+              "site_email": "support@smartsolar.test",
+              "site_phone": "777000111",
+              "site_address": "صنعاء - شارع الستين",
+              "logo_url": "uploads/logo.png",
+              "background_url": "uploads/bg.jpg",
+              "dashboard_bg_url": "uploads/dash.jpg",
+              "footer_text": "منصة الطاقة الشمسية الذكية",
+              "currency": "ر.ي"
+            }
+        """.trimIndent()
+        val settingsNorm = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/settings.php", settingsRaw)
+        val settingsParsed = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.PlatformSettingsDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.PlatformSettingsDto::class.java)
+        ).fromJson(settingsNorm)
+        assertEquals("Smart Solar Yemen", settingsParsed?.data?.siteName)
+        assertEquals("support@smartsolar.test", settingsParsed?.data?.siteEmail)
+        assertEquals("777000111", settingsParsed?.data?.sitePhone)
+        assertEquals("صنعاء - شارع الستين", settingsParsed?.data?.siteAddress)
+        assertEquals("uploads/logo.png", settingsParsed?.data?.logoUrl)
+        assertEquals("منصة الطاقة الشمسية الذكية", settingsParsed?.data?.footerText)
+
+        assertTrue(NetworkClientFactory.looksLikeHtmlPayload("<br /><b>Fatal error</b>: undefined variable"))
+        assertFalse(NetworkClientFactory.looksLikeHtmlPayload("""{"ok":true}"""))
+        val recovered = NetworkClientFactory.extractTrailingJsonIfValid(
+            "<br /><b>Warning</b>: Undefined index in installations.php<br />{\"ok\":true,\"data\":[]}"
+        )
+        assertEquals("""{"ok":true,"data":[]}""", recovered)
     }
 }

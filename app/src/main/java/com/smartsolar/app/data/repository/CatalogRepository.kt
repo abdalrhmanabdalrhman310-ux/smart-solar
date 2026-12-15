@@ -14,8 +14,11 @@ import com.smartsolar.app.data.remote.OrderDto
 import com.smartsolar.app.data.remote.PhpEndpointContract
 import com.smartsolar.app.data.remote.ProductDto
 import com.smartsolar.app.data.remote.ProductRatingDto
+import com.smartsolar.app.data.remote.SellerRatingsPayloadDto
+import com.smartsolar.app.data.remote.SellerReviewDto
 import com.smartsolar.app.data.remote.StatusHistoryEntryDto
 import com.smartsolar.app.data.remote.SubmitProductRatingRequestDto
+import com.smartsolar.app.data.remote.SubmitSellerRatingRequestDto
 import com.smartsolar.app.data.remote.UpdateOrderRequestDto
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.CartItem
@@ -26,6 +29,9 @@ import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.ProductRating
 import com.smartsolar.app.domain.model.ProductRatingsSummary
+import com.smartsolar.app.domain.model.SellerRatingSubmitResult
+import com.smartsolar.app.domain.model.SellerRatingsSummary
+import com.smartsolar.app.domain.model.SellerReview
 import com.smartsolar.app.domain.model.StatusHistoryEntry
 import com.smartsolar.app.domain.model.VendorDashboardStats
 import okhttp3.MultipartBody
@@ -216,6 +222,35 @@ class CatalogRepository(
         }
     }
 
+    suspend fun fetchOrderDetail(orderId: Long): NetworkResult<Order> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.getOrderDetail(id = orderId)
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                val dto = resp.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else if (!resp.isOperationSuccess() || dto == null) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تحميل تفاصيل الطلب من الخادم." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else {
+                    NetworkResult.Success(dto.toDomain())
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
     suspend fun updateOrderStatus(orderId: Long, newStatus: OrderStatus): NetworkResult<Order> {
         val primary = performOrderStatusUpdate(
             orderId = orderId,
@@ -310,18 +345,16 @@ class CatalogRepository(
     suspend fun updateOrder(
         orderId: Long,
         shippingAddress: String,
-        phone: String,
-        notes: String,
-        items: List<OrderItem>
+        notes: String
     ): NetworkResult<Order> {
+        val cleanAddress = shippingAddress.trim()
+        val cleanNotes = notes.trim()
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
             api.updateOrder(
                 UpdateOrderRequestDto(
                     id = orderId,
-                    shippingAddress = shippingAddress.trim(),
-                    phone = phone.trim(),
-                    notes = notes.trim(),
-                    items = items.map { CreateOrderItemRequestDto(it.productId, it.quantity) }
+                    shippingAddress = cleanAddress,
+                    notes = cleanNotes
                 )
             )
         }
@@ -338,13 +371,11 @@ class CatalogRepository(
                     val order = resp.data?.toDomain() ?: Order(
                         id = orderId,
                         orderNumber = "#$orderId",
-                        shippingAddress = shippingAddress.trim(),
-                        clientPhone = phone.trim(),
-                        notes = notes.trim(),
-                        totalAmount = items.sumOf { it.subtotal },
+                        shippingAddress = cleanAddress,
+                        notes = cleanNotes,
+                        totalAmount = 0.0,
                         status = OrderStatus.PENDING,
-                        createdAt = "",
-                        items = items
+                        createdAt = ""
                     )
                     NetworkResult.Success(order, resp.resolvedMessage().ifBlank { "تم تعديل الطلب بنجاح." })
                 }
@@ -571,7 +602,10 @@ class CatalogRepository(
         category: ProductCategory,
         price: Double,
         stock: Int,
-        imageUri: Uri?
+        imageUri: Uri?,
+        wattage: String = "",
+        warranty: String = "",
+        status: String = "available"
     ): NetworkResult<Product> {
         var imagePart: MultipartBody.Part? = null
         if (imageUri != null) {
@@ -587,6 +621,10 @@ class CatalogRepository(
         }
 
         val actionName = if (productId == null || productId <= 0L) "create" else "update"
+        val cleanWattage = wattage.trim()
+        val cleanWarranty = warranty.trim()
+        val cleanStatus = status.trim().ifBlank { "available" }
+
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_PRODUCTS) {
             api.saveVendorProductMultipart(
                 actionQuery = actionName,
@@ -597,6 +635,9 @@ class CatalogRepository(
                 category = MultipartUploadHelper.textPart(category.apiValue),
                 price = MultipartUploadHelper.textPart(price.toString()),
                 stock = MultipartUploadHelper.textPart(stock.toString()),
+                wattage = MultipartUploadHelper.textPart(cleanWattage),
+                warranty = MultipartUploadHelper.textPart(cleanWarranty),
+                status = MultipartUploadHelper.textPart(cleanStatus),
                 image = imagePart
             )
         }
@@ -617,7 +658,10 @@ class CatalogRepository(
                         description = description,
                         category = category,
                         price = price,
-                        stock = stock
+                        stock = stock,
+                        wattage = cleanWattage,
+                        warranty = cleanWarranty,
+                        status = cleanStatus
                     )
                     NetworkResult.Success(saved, resp.resolvedMessage().ifBlank { "تم حفظ المنتج بنجاح." })
                 }
@@ -742,6 +786,140 @@ class CatalogRepository(
         }
     }
 
+    suspend fun fetchSellerRatings(sellerId: Long): NetworkResult<SellerRatingsSummary> {
+        if (sellerId <= 0L) {
+            return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر تحديد معرف البائع.",
+                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                needsPhpConfirmation = false
+            )
+        }
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_RATINGS) {
+            api.getSellerRatings(sellerId = sellerId)
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                    )
+                } else if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تحميل تقييمات البائع." },
+                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                    )
+                } else {
+                    val payload = resp.data
+                    val rawList = payload?.ratings
+                        ?: payload?.reviews
+                        ?: payload?.items
+                        ?: emptyList()
+                    val mapped = rawList.map { it.toDomain(defaultSellerId = sellerId) }
+                    val computedAvg = if (mapped.isNotEmpty()) mapped.map { it.stars }.average() else 0.0
+                    val avg = payload?.ratingAvg ?: payload?.averageRating ?: computedAvg
+                    val count = payload?.ratingCount ?: payload?.ratingsCount ?: mapped.size
+                    val resolvedSellerName = payload?.sellerName?.takeIf { it.isNotBlank() }
+                        ?: payload?.storeName.orEmpty()
+                    NetworkResult.Success(
+                        SellerRatingsSummary(
+                            sellerId = payload?.sellerId ?: sellerId,
+                            sellerName = resolvedSellerName,
+                            averageRating = avg,
+                            ratingsCount = count,
+                            ratings = mapped
+                        )
+                    )
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun submitSellerRating(
+        sellerId: Long,
+        orderId: Long,
+        stars: Int,
+        comment: String
+    ): NetworkResult<SellerRatingSubmitResult> {
+        if (sellerId <= 0L) {
+            return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "لا تتوفر بيانات البائع لهذا الطلب.",
+                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                needsPhpConfirmation = false
+            )
+        }
+        if (orderId <= 0L) {
+            return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "معرف الطلب غير صالح للتقييم.",
+                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                needsPhpConfirmation = false
+            )
+        }
+        if (stars !in 1..5) {
+            return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "يرجى اختيار تقييم من 1 إلى 5 نجوم.",
+                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                needsPhpConfirmation = false
+            )
+        }
+        val cleanComment = comment.trim()
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_RATINGS) {
+            api.submitSellerRating(
+                SubmitSellerRatingRequestDto(
+                    sellerId = sellerId,
+                    orderId = orderId,
+                    stars = stars,
+                    comment = cleanComment
+                )
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                    )
+                } else if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر إرسال تقييم البائع." },
+                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                    )
+                } else {
+                    val data = resp.data
+                    val mapped = SellerRatingSubmitResult(
+                        id = data?.id ?: 0L,
+                        sellerId = data?.sellerId ?: sellerId,
+                        sellerName = data?.sellerName.orEmpty(),
+                        orderId = data?.orderId ?: orderId,
+                        stars = (data?.stars ?: stars).coerceIn(1, 5),
+                        comment = data?.comment?.takeIf { it.isNotBlank() } ?: cleanComment,
+                        averageRating = data?.ratingAvg ?: data?.averageRating,
+                        ratingsCount = data?.ratingCount ?: data?.ratingsCount
+                    )
+                    NetworkResult.Success(
+                        mapped,
+                        resp.resolvedMessage().ifBlank { "شكراً لك! تم حفظ تقييمك للبائع بنجاح." }
+                    )
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
     fun computeVendorStats(
         products: List<Product>,
         orders: List<Order>,
@@ -749,9 +927,27 @@ class CatalogRepository(
     ): VendorDashboardStats {
         return VendorDashboardStats(
             totalProducts = products.size,
-            availableProducts = products.count { it.stock > 0 },
+            availableProducts = products.count { it.isAvailable },
             totalOrders = orders.size,
             totalSalesAmount = serverTotalSales
+        )
+    }
+
+    private fun SellerReviewDto.toDomain(defaultSellerId: Long = 0L): SellerReview {
+        val resolvedComment = comment?.takeIf { it.isNotBlank() } ?: review.orEmpty()
+        val resolvedName = customerName?.takeIf { it.isNotBlank() }
+            ?: clientName?.takeIf { it.isNotBlank() }
+            ?: userName?.takeIf { it.isNotBlank() }
+            ?: "عميل"
+        val resolvedStars = (stars ?: rating ?: 5).coerceIn(1, 5)
+        return SellerReview(
+            id = id,
+            sellerId = sellerId ?: defaultSellerId,
+            orderId = orderId ?: 0L,
+            customerName = resolvedName,
+            stars = resolvedStars,
+            comment = resolvedComment,
+            createdAt = createdAt.orEmpty()
         )
     }
 
@@ -789,11 +985,16 @@ class CatalogRepository(
             rawCategory = category ?: cat.arabicLabel,
             price = price ?: 0.0,
             stock = stock ?: quantity ?: 0,
+            wattage = wattage.orEmpty(),
+            warranty = warranty.orEmpty(),
+            status = status?.takeIf { it.isNotBlank() } ?: "available",
             imageUrl = networkFactory.resolveAssetUrl(imageUrl ?: image),
             isFeatured = isFeatured ?: false,
             createdAt = createdAt.orEmpty(),
             averageRating = ratingAvg ?: averageRating ?: rating ?: computedAvg,
             ratingsCount = ratingCount ?: ratingsCount ?: mappedRatings.size,
+            sellerRatingAvg = sellerRatingAvg ?: 0.0,
+            sellerRatingCount = sellerRatingCount ?: 0,
             ratings = mappedRatings
         )
     }
@@ -811,17 +1012,44 @@ class CatalogRepository(
     }
 
     private suspend fun OrderDto.toDomain(): Order {
+        val mappedItems = items.orEmpty().map { item ->
+            val price = item.unitPrice ?: item.price ?: 0.0
+            OrderItem(
+                id = item.id ?: 0L,
+                productId = item.productId,
+                productName = item.productName ?: "منتج #${item.productId}",
+                sellerId = item.sellerId ?: item.vendorId ?: 0L,
+                sellerName = item.sellerName?.takeIf { it.isNotBlank() } ?: item.vendorName.orEmpty(),
+                quantity = item.quantity,
+                unitPrice = price,
+                subtotal = price * item.quantity,
+                imageUrl = networkFactory.resolveAssetUrl(item.imageUrl)
+            )
+        }
+        val resolvedSellerId = sellerId ?: vendorId
+            ?: mappedItems.firstNotNullOfOrNull { it.sellerId.takeIf { sid -> sid > 0L } }
+            ?: 0L
+        val resolvedSellerName = sellerName?.takeIf { it.isNotBlank() }
+            ?: mappedItems.firstNotNullOfOrNull { it.sellerName.takeIf(String::isNotBlank) }
+            ?: ""
         return Order(
             id = id,
             orderNumber = orderNumber?.takeIf { it.isNotBlank() } ?: "#$id",
             clientId = clientId ?: userId ?: 0L,
             clientName = clientName?.takeIf { it.isNotBlank() } ?: customerName.orEmpty(),
-            clientPhone = clientPhone?.takeIf { it.isNotBlank() } ?: customerPhone.orEmpty(),
+            clientPhone = clientPhone?.takeIf { it.isNotBlank() }
+                ?: customerPhone?.takeIf { it.isNotBlank() }
+                ?: phone.orEmpty(),
+            sellerId = resolvedSellerId,
+            sellerName = resolvedSellerName,
             shippingAddress = shippingAddress ?: address.orEmpty(),
             notes = notes.orEmpty(),
             totalAmount = totalAmount ?: total ?: 0.0,
             sellerTotal = sellerTotal,
             status = OrderStatus.fromApi(status),
+            rawStatus = status.orEmpty(),
+            canRate = canRate,
+            isRated = isRated ?: false,
             createdAt = createdAt.orEmpty(),
             updatedAt = updatedAt.orEmpty(),
             reviewedAt = reviewedAt?.takeIf { it.isNotBlank() } ?: confirmedAt.orEmpty(),
@@ -835,18 +1063,7 @@ class CatalogRepository(
                 ?: cancellationDecisionNote.orEmpty(),
             cancellationRequestedAt = cancellationRequestedAt.orEmpty(),
             cancellationDecidedAt = cancellationDecidedAt.orEmpty(),
-            items = items.orEmpty().map { item ->
-                val price = item.unitPrice ?: item.price ?: 0.0
-                OrderItem(
-                    id = item.id ?: 0L,
-                    productId = item.productId,
-                    productName = item.productName ?: "منتج #${item.productId}",
-                    quantity = item.quantity,
-                    unitPrice = price,
-                    subtotal = price * item.quantity,
-                    imageUrl = networkFactory.resolveAssetUrl(item.imageUrl)
-                )
-            }
+            items = mappedItems
         )
     }
 }

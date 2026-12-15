@@ -122,7 +122,10 @@ class VendorViewModel(
         category: ProductCategory,
         priceText: String,
         stockText: String,
-        imageUri: Uri?
+        imageUri: Uri?,
+        wattage: String = "",
+        warranty: String = "",
+        status: String = "available"
     ) {
         val price = priceText.trim().toDoubleOrNull()
         val stock = stockText.trim().toIntOrNull()
@@ -148,7 +151,10 @@ class VendorViewModel(
                 category = category,
                 price = price ?: 0.0,
                 stock = stock ?: 0,
-                imageUri = imageUri
+                imageUri = imageUri,
+                wattage = wattage,
+                warranty = warranty,
+                status = status
             )
             if (res is NetworkResult.Success) {
                 loadVendorProducts(currentVendorId)

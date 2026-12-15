@@ -80,6 +80,7 @@ import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.ProductRating
+import com.smartsolar.app.domain.model.SellerRatingSubmitResult
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.TrackingStepState
 import com.smartsolar.app.domain.model.TrackingStepUi
@@ -426,7 +427,7 @@ fun OrderStatusBadge(status: OrderStatus) {
     val (bg, fg) = when (status) {
         OrderStatus.PENDING -> SolarAmberSoft to SolarAmberAccent
         OrderStatus.CONFIRMED, OrderStatus.PROCESSING, OrderStatus.SHIPPED -> SolarBlueSoft to SolarBlueInfo
-        OrderStatus.DELIVERED -> SolarGreenLight to SolarGreenDark
+        OrderStatus.DELIVERED, OrderStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
         OrderStatus.CANCELLED -> SolarRedSoft to SolarRedError
     }
     StatusPill(label = status.arabicLabel, background = bg, foreground = fg)
@@ -960,6 +961,83 @@ fun RateProductDialog(
                     enabled = submitState !is NetworkResult.Loading,
                     colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
                     modifier = Modifier.testTag("product_rating_submit_button")
+                ) {
+                    Text(if (submitState is NetworkResult.Loading) "جاري الإرسال..." else "إرسال التقييم")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@Composable
+fun RateSellerDialog(
+    sellerName: String,
+    submitState: NetworkResult<SellerRatingSubmitResult>?,
+    onSubmit: (Int, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var stars by rememberSaveable(sellerName) { mutableIntStateOf(5) }
+    var comment by rememberSaveable(sellerName) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("rate_seller_dialog"),
+        title = {
+            Text(
+                if (sellerName.isNotBlank()) "تقييم البائع: $sellerName" else "تقييم البائع"
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("اختر تقييمك للبائع من 1 إلى 5 نجوم:")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in 1..5) {
+                        IconButton(
+                            onClick = { stars = i },
+                            modifier = Modifier.testTag("rate_seller_star_$i")
+                        ) {
+                            Icon(
+                                imageVector = if (i <= stars) Icons.Default.Star else Icons.Outlined.StarBorder,
+                                contentDescription = "$i نجوم",
+                                tint = SolarAmberAccent,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    label = { Text("تعليقك حول التعامل وسرعة التجهيز (اختياري)") },
+                    minLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rate_seller_comment_input")
+                )
+                when (submitState) {
+                    is NetworkResult.Success -> InlineResultBanner(submitState.message, isSuccess = true)
+                    is NetworkResult.Error -> InlineResultBanner(submitState.arabicMessage, isSuccess = false)
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            if (submitState is NetworkResult.Success) {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                ) {
+                    Text("تم")
+                }
+            } else {
+                Button(
+                    onClick = { onSubmit(stars, comment) },
+                    enabled = submitState !is NetworkResult.Loading,
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                    modifier = Modifier.testTag("rate_seller_submit_button")
                 ) {
                     Text(if (submitState is NetworkResult.Loading) "جاري الإرسال..." else "إرسال التقييم")
                 }

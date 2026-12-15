@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.smartsolar.app.AppContainer
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.UserRole
@@ -52,6 +54,7 @@ import com.smartsolar.app.ui.screens.client.NotificationsScreen
 import com.smartsolar.app.ui.screens.client.ProductDetailsScreen
 import com.smartsolar.app.ui.screens.client.ProductsScreen
 import com.smartsolar.app.ui.screens.client.ProfileScreen
+import com.smartsolar.app.ui.screens.client.SellerRatingsScreen
 import com.smartsolar.app.ui.screens.client.SolarCalculatorScreen
 import com.smartsolar.app.ui.screens.engineer.EngineerHomeScreen
 import com.smartsolar.app.ui.screens.engineer.EngineerRatingsScreen
@@ -93,6 +96,7 @@ fun SmartSolarRoot(container: AppContainer) {
     val vendorViewModel: VendorViewModel = viewModel(factory = VendorViewModel.factory(container))
 
     val rootState by appSessionViewModel.rootState.collectAsState()
+    val platformSettings by appSessionViewModel.platformSettings.collectAsState()
     val sessionExpiredMsg by appSessionViewModel.sessionExpiredMessage.collectAsState()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -335,7 +339,30 @@ fun SmartSolarRoot(container: AppContainer) {
                         clientViewModel = clientViewModel,
                         onBackClick = { navController.popBackStack() },
                         onOpenCart = { navController.navigate(Routes.CLIENT_CART) },
-                        session = rootState.session
+                        session = rootState.session,
+                        onOpenSellerRatings = { sellerId, sellerName ->
+                            clientViewModel.selectSellerForRatings(sellerId, sellerName)
+                            navController.navigate(Routes.clientSellerRatings(sellerId))
+                        }
+                    )
+                }
+
+                composable(
+                    route = Routes.CLIENT_SELLER_RATINGS,
+                    arguments = listOf(navArgument("sellerId") { type = NavType.LongType })
+                ) { backStackEntry ->
+                    val sellerId = backStackEntry.arguments?.getLong("sellerId") ?: 0L
+                    val selectedSellerInfo by clientViewModel.selectedSellerInfo.collectAsState()
+                    val initialSellerName = selectedSellerInfo
+                        ?.takeIf { it.first == sellerId }
+                        ?.second
+                        .orEmpty()
+                    SellerRatingsScreen(
+                        sellerId = sellerId,
+                        initialSellerName = initialSellerName,
+                        clientViewModel = clientViewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
                     )
                 }
 
@@ -435,6 +462,7 @@ fun SmartSolarRoot(container: AppContainer) {
                     ProfileScreen(
                         session = rootState.session,
                         appSessionViewModel = appSessionViewModel,
+                        platformSettings = platformSettings,
                         onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
                         onLoggedOut = {
                             navController.navigate(Routes.AUTH) {
@@ -491,6 +519,7 @@ fun SmartSolarRoot(container: AppContainer) {
                     ProfileScreen(
                         session = rootState.session,
                         appSessionViewModel = appSessionViewModel,
+                        platformSettings = platformSettings,
                         onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
                         onLoggedOut = {
                             navController.navigate(Routes.AUTH) {
@@ -551,6 +580,7 @@ fun SmartSolarRoot(container: AppContainer) {
                     ProfileScreen(
                         session = rootState.session,
                         appSessionViewModel = appSessionViewModel,
+                        platformSettings = platformSettings,
                         onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
                         onLoggedOut = {
                             navController.navigate(Routes.AUTH) {

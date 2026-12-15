@@ -142,6 +142,9 @@ interface SolarApiService {
         @Part("category") category: RequestBody,
         @Part("price") price: RequestBody,
         @Part("stock") stock: RequestBody,
+        @Part("wattage") wattage: RequestBody? = null,
+        @Part("warranty") warranty: RequestBody? = null,
+        @Part("status") status: RequestBody? = null,
         @Part image: MultipartBody.Part?
     ): ApiBaseResponse<ProductDto>
 
@@ -157,6 +160,12 @@ interface SolarApiService {
     suspend fun getOrders(
         @Query("role") role: String? = null
     ): ApiBaseResponse<OrdersPayloadDto>
+
+    @GET(PhpEndpointContract.FILE_ORDERS)
+    suspend fun getOrderDetail(
+        @Query("action") action: String = PhpEndpointContract.ACTION_DETAIL,
+        @Query("id") id: Long
+    ): ApiBaseResponse<OrderDto>
 
     @POST(PhpEndpointContract.FILE_ORDERS)
     suspend fun createOrder(
@@ -254,10 +263,10 @@ interface SolarApiService {
         @Part("system_capacity") systemCapacity: RequestBody,
         @Part("roof_type") roofType: RequestBody,
         @Part("phone") phone: RequestBody,
-        @Part("preferred_date") preferredDate: RequestBody,
+        @Part("preferred_date") preferredDate: RequestBody?,
         @Part("notes") notes: RequestBody,
         @Part("description") description: RequestBody,
-        @Part("requested_date") requestedDate: RequestBody,
+        @Part("requested_date") requestedDate: RequestBody?,
         @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
         @Part("auto_assign") autoAssign: RequestBody,
@@ -281,10 +290,10 @@ interface SolarApiService {
         @Part("system_capacity") systemCapacity: RequestBody,
         @Part("roof_type") roofType: RequestBody,
         @Part("phone") phone: RequestBody,
-        @Part("preferred_date") preferredDate: RequestBody,
+        @Part("preferred_date") preferredDate: RequestBody?,
         @Part("notes") notes: RequestBody,
         @Part("description") description: RequestBody,
-        @Part("requested_date") requestedDate: RequestBody,
+        @Part("requested_date") requestedDate: RequestBody?,
         @Part("preferred_engineer_id") preferredEngineerId: RequestBody?,
         @Part("engineer_id") engineerId: RequestBody?,
         @Part("auto_assign") autoAssign: RequestBody,
@@ -395,12 +404,23 @@ interface SolarApiService {
         @Query("action") actionQuery: String = request.action
     ): ApiBaseResponse<ServiceTaskDto>
 
-    // 9. ratings.php (POST only; ratings list is embedded inside engineers.php)
+    // 9. ratings.php (Engineer ratings POST + Seller ratings GET/POST)
     @POST(PhpEndpointContract.FILE_RATINGS)
     suspend fun submitRating(
         @Body request: SubmitRatingRequestDto,
         @Query("action") actionQuery: String = "create"
     ): ApiBaseResponse<EngineerRatingDto>
+
+    @GET(PhpEndpointContract.FILE_RATINGS)
+    suspend fun getSellerRatings(
+        @Query("seller_id") sellerId: Long
+    ): ApiBaseResponse<SellerRatingsPayloadDto>
+
+    @POST(PhpEndpointContract.FILE_RATINGS)
+    suspend fun submitSellerRating(
+        @Body request: SubmitSellerRatingRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_RATE_SELLER
+    ): ApiBaseResponse<SellerRatingSubmitResultDto>
 
     // 9b. product_ratings.php
     @GET(PhpEndpointContract.FILE_PRODUCT_RATINGS)

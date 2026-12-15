@@ -21,14 +21,17 @@ import com.smartsolar.app.ui.screens.auth.AuthScreen
 import com.smartsolar.app.ui.screens.client.ClientOrdersScreen
 import com.smartsolar.app.ui.screens.client.NotificationsScreen
 import com.smartsolar.app.ui.screens.client.ProductDetailsScreen
+import com.smartsolar.app.ui.screens.client.SellerRatingsScreen
 import com.smartsolar.app.ui.screens.client.SolarCalculatorScreen
 import com.smartsolar.app.ui.screens.onboarding.PendingApprovalScreen
 import com.smartsolar.app.ui.screens.onboarding.WelcomeScreen
 import com.smartsolar.app.ui.screens.settings.ServerSettingsScreen
+import com.smartsolar.app.ui.screens.vendor.VendorProductFormScreen
 import com.smartsolar.app.ui.theme.SmartSolarTheme
 import com.smartsolar.app.ui.viewmodel.AppSessionViewModel
 import com.smartsolar.app.ui.viewmodel.AuthViewModel
 import com.smartsolar.app.ui.viewmodel.ClientViewModel
+import com.smartsolar.app.ui.viewmodel.VendorViewModel
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -221,7 +224,7 @@ class SolarScreensRobolectricTest {
     }
 
     @Test
-    fun `client orders screen renders delete only for finished orders and tasks, and supports rating delivered product`() {
+    fun `client orders screen renders hide only for cancelled orders and tasks, and supports seller and product rating`() {
         val (server, baseUrl) = startLocalJsonServer { path ->
             when {
                 path.endsWith("orders.php") -> """
@@ -231,8 +234,12 @@ class SolarScreensRobolectricTest {
                         {
                           "id": 101,
                           "order_number": "ORD-101",
+                          "seller_id": 50,
+                          "seller_name": "متجر الشمس",
                           "total_amount": 120000,
-                          "status": "delivered",
+                          "status": "completed",
+                          "can_rate": true,
+                          "is_rated": false,
                           "shipping_address": "صنعاء - حدة",
                           "created_at": "2026-12-01 10:00:00",
                           "items": [{"product_id": 55, "product_name": "لوح 550 واط", "quantity": 2, "unit_price": 60000, "subtotal": 120000}]
@@ -245,6 +252,15 @@ class SolarScreensRobolectricTest {
                           "shipping_address": "تعز - المسبح",
                           "created_at": "2026-12-02 11:00:00",
                           "items": [{"product_id": 56, "product_name": "منظم شحن", "quantity": 1, "unit_price": 40000, "subtotal": 40000}]
+                        },
+                        {
+                          "id": 103,
+                          "order_number": "ORD-103",
+                          "total_amount": 25000,
+                          "status": "cancelled",
+                          "shipping_address": "عدن",
+                          "created_at": "2026-12-03 11:00:00",
+                          "items": []
                         }
                       ]
                     }
@@ -254,7 +270,8 @@ class SolarScreensRobolectricTest {
                       "ok": true,
                       "data": [
                         {"id": 201, "request_number": "INS-201", "address": "صنعاء", "system_capacity": "5 kW", "status": "completed", "created_at": "2026-12-01 09:00:00"},
-                        {"id": 202, "request_number": "INS-202", "address": "إب", "system_capacity": "3 kW", "status": "pending", "created_at": "2026-12-02 09:00:00"}
+                        {"id": 202, "request_number": "INS-202", "address": "إب", "system_capacity": "3 kW", "status": "pending", "created_at": "2026-12-02 09:00:00"},
+                        {"id": 203, "request_number": "INS-203", "address": "عدن", "system_capacity": "4 kW", "status": "cancelled", "created_at": "2026-12-03 09:00:00"}
                       ]
                     }
                 """.trimIndent()
@@ -281,26 +298,29 @@ class SolarScreensRobolectricTest {
 
             composeTestRule.waitUntil(timeoutMillis = 5_000) {
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                composeTestRule.onAllNodesWithTag("delete_order_button_101").fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodesWithTag("rate_seller_button_101").fetchSemanticsNodes().isNotEmpty()
             }
             composeTestRule.waitForIdle()
 
-            // Finished order 101 has delete button, pending order 102 does NOT
-            composeTestRule.onNodeWithTag("delete_order_button_101").assertIsDisplayed()
-            assertTrue(composeTestRule.onAllNodesWithTag("delete_order_button_102").fetchSemanticsNodes().isEmpty())
+            // Completed order 101 has rate seller CTA and NO hide button; pending 102 has edit and NO hide; cancelled 103 has hide button
+            composeTestRule.onNodeWithTag("rate_seller_button_101").assertIsDisplayed()
+            assertTrue(composeTestRule.onAllNodesWithTag("hide_order_button_101").fetchSemanticsNodes().isEmpty())
+            assertTrue(composeTestRule.onAllNodesWithTag("hide_order_button_102").fetchSemanticsNodes().isEmpty())
+            composeTestRule.onNodeWithTag("hide_order_button_103").performScrollTo().assertIsDisplayed()
 
-            // Inspect delivered order -> shows rate product CTA
-            composeTestRule.onNodeWithTag("track_order_button_101").performClick()
+            // Inspect completed order -> shows rate product CTA
+            composeTestRule.onNodeWithTag("track_order_button_101").performScrollTo().performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithText("قيّم المنتج").assertIsDisplayed()
             composeTestRule.onNodeWithText("إغلاق").performClick()
             composeTestRule.waitForIdle()
 
-            // Switch to Services tab -> completed task 201 has delete button, pending task 202 does NOT
+            // Switch to Services tab -> ONLY cancelled task 203 has hide button (NOT completed 201 or pending 202)
             composeTestRule.onNodeWithTag("orders_tab_services").performClick()
             composeTestRule.waitForIdle()
-            composeTestRule.onNodeWithTag("delete_service_task_button_201").assertIsDisplayed()
-            assertTrue(composeTestRule.onAllNodesWithTag("delete_service_task_button_202").fetchSemanticsNodes().isEmpty())
+            assertTrue(composeTestRule.onAllNodesWithTag("hide_service_task_button_201").fetchSemanticsNodes().isEmpty())
+            assertTrue(composeTestRule.onAllNodesWithTag("hide_service_task_button_202").fetchSemanticsNodes().isEmpty())
+            composeTestRule.onNodeWithTag("hide_service_task_button_203").performScrollTo().assertIsDisplayed()
         } finally {
             server.stop(0)
             runBlocking { container.sessionPreferences.resetServerConfigToDefault() }
@@ -345,15 +365,23 @@ class SolarScreensRobolectricTest {
             val clientVm = ClientViewModel(container.sessionPreferences, container.catalogRepository, container.servicesRepository)
             val product = Product(
                 id = 55L,
+                vendorId = 50L,
+                vendorName = "سعيد التاجر",
+                storeName = "متجر النور",
                 name = "لوح 550 واط",
                 description = "لوح شمسي أحادي البلورة عالي الكفاءة",
                 category = ProductCategory.SOLAR_PANELS,
                 price = 60000.0,
                 stock = 10,
+                wattage = "550W",
+                warranty = "10 سنوات",
                 averageRating = 4.5,
-                ratingsCount = 1
+                ratingsCount = 1,
+                sellerRatingAvg = 4.8,
+                sellerRatingCount = 12
             )
             val session = UserSession(userId = 10L, fullName = "عميل اختبار", role = UserRole.CLIENT, token = "tok_10")
+            var clickedSellerId = 0L
 
             composeTestRule.setContent {
                 SmartSolarTheme {
@@ -362,16 +390,21 @@ class SolarScreensRobolectricTest {
                         clientViewModel = clientVm,
                         onBackClick = {},
                         onOpenCart = {},
-                        session = session
+                        session = session,
+                        onOpenSellerRatings = { sid, _ -> clickedSellerId = sid }
                     )
                 }
             }
 
-            composeTestRule.waitUntil(timeoutMillis = 5_000) {
+            composeTestRule.waitUntil(timeoutMillis = 10_000) {
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 composeTestRule.onAllNodesWithTag("product_rate_button").fetchSemanticsNodes().isNotEmpty()
             }
             composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText("القدرة: 550W").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithText("الضمان: 10 سنوات").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("product_view_seller_ratings_button").performScrollTo().performClick()
+            assertTrue(clickedSellerId == 50L)
             composeTestRule.onNodeWithTag("product_rate_button").performScrollTo().assertIsDisplayed()
             composeTestRule.onNodeWithText("أداء ممتاز").performScrollTo().assertIsDisplayed()
         } finally {
@@ -483,6 +516,79 @@ class SolarScreensRobolectricTest {
             server.stop(0)
             runBlocking { container.sessionPreferences.resetServerConfigToDefault() }
         }
+    }
+
+    @Test
+    fun `seller ratings screen displays seller summary and reviews from ratings php`() {
+        val (server, baseUrl) = startLocalJsonServer { path ->
+            when {
+                path.endsWith("ratings.php") -> """
+                    {
+                      "ok": true,
+                      "seller_id": 50,
+                      "seller_name": "متجر النور للطاقة",
+                      "rating_avg": 4.9,
+                      "rating_count": 2,
+                      "ratings": [
+                        {"id": 7, "seller_id": 50, "order_id": 101, "customer_name": "عبدالله", "stars": 5, "comment": "بائع موثوق وتوصيل سريع", "created_at": "2026-12-08 14:00:00"}
+                      ]
+                    }
+                """.trimIndent()
+                else -> """{"ok": true, "data": []}"""
+            }
+        }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val container = AppContainer(app)
+        try {
+            runBlocking { container.sessionPreferences.saveServerConfig(baseUrl, 15) }
+            val clientVm = ClientViewModel(container.sessionPreferences, container.catalogRepository, container.servicesRepository)
+
+            composeTestRule.setContent {
+                SmartSolarTheme {
+                    SellerRatingsScreen(
+                        sellerId = 50L,
+                        initialSellerName = "متجر النور للطاقة",
+                        clientViewModel = clientVm,
+                        onBackClick = {},
+                        onOpenServerSettings = {}
+                    )
+                }
+            }
+            composeTestRule.waitUntil(timeoutMillis = 5_000) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                composeTestRule.onAllNodesWithTag("seller_rating_card_7").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText("متجر النور للطاقة").assertIsDisplayed()
+            composeTestRule.onNodeWithText("بائع موثوق وتوصيل سريع").assertIsDisplayed()
+        } finally {
+            server.stop(0)
+            runBlocking { container.sessionPreferences.resetServerConfigToDefault() }
+        }
+    }
+
+    @Test
+    fun `vendor product form renders wattage warranty and availability status fields`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val container = AppContainer(app)
+        val vendorVm = VendorViewModel(container.catalogRepository)
+        val session = UserSession(userId = 20L, fullName = "بائع", role = UserRole.VENDOR, token = "tok_20")
+
+        composeTestRule.setContent {
+            SmartSolarTheme {
+                VendorProductFormScreen(
+                    session = session,
+                    editingProduct = null,
+                    vendorViewModel = vendorVm,
+                    onBackClick = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vendor_product_wattage_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vendor_product_warranty_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vendor_product_status_available").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vendor_product_status_unavailable").performScrollTo().assertIsDisplayed()
     }
 
     private fun startLocalJsonServer(responder: (String) -> String): Pair<HttpServer, String> {
