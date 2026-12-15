@@ -27,8 +27,10 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -76,6 +78,7 @@ import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
@@ -109,11 +112,26 @@ fun SolarCalculatorScreen(
     val saveState by clientViewModel.saveDesignState.collectAsState()
     val savedDesignsState by clientViewModel.savedDesignsState.collectAsState()
     val deleteDesignState by clientViewModel.deleteDesignState.collectAsState()
+    val editingSolarDesign by clientViewModel.editingSolarDesign.collectAsState()
+    val updateDesignState by clientViewModel.updateDesignState.collectAsState()
 
     var designTitle by rememberSaveable { mutableStateOf("تصميم منظومة المنزل") }
     var showAssumptionsEditor by rememberSaveable { mutableStateOf(false) }
     var inspectedDesign by remember { mutableStateOf<SavedSolarDesign?>(null) }
     var pendingDeleteDesign by remember { mutableStateOf<SavedSolarDesign?>(null) }
+    var editingMetadataDesign by remember { mutableStateOf<SavedSolarDesign?>(null) }
+
+    LaunchedEffect(editingSolarDesign?.id) {
+        editingSolarDesign?.let { active ->
+            designTitle = active.title
+        }
+    }
+
+    LaunchedEffect(updateDesignState) {
+        if (updateDesignState is NetworkResult.Success && editingMetadataDesign != null) {
+            editingMetadataDesign = null
+        }
+    }
 
     LaunchedEffect(session.isAuthenticated) {
         if (session.isAuthenticated && session.token != "guest_compat") {
@@ -602,11 +620,40 @@ fun SolarCalculatorScreen(
                             onValueChange = {
                                 designTitle = it
                                 clientViewModel.clearSaveDesignState()
+                                clientViewModel.clearUpdateDesignState()
                             },
                             label = { Text("اسم التصميم للحفظ") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("calc_design_title_input")
                         )
+
+                        editingSolarDesign?.let { activeDesign ->
+                            Surface(
+                                color = SolarGreenLight,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "قيد التعديل: ${activeDesign.title}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SolarGreenDark,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { clientViewModel.clearEditingSolarDesign() },
+                                        modifier = Modifier.testTag("calc_cancel_active_edit_button")
+                                    ) {
+                                        Text("إلغاء التعديل", color = SolarRedError)
+                                    }
+                                }
+                            }
+                        }
 
                         when (val sState = saveState) {
                             is NetworkResult.Success -> InlineResultBanner(message = sState.message, isSuccess = true)
@@ -614,7 +661,40 @@ fun SolarCalculatorScreen(
                             else -> Unit
                         }
 
+                        if (editingMetadataDesign == null) {
+                            when (val uState = updateDesignState) {
+                                is NetworkResult.Success -> InlineResultBanner(message = uState.message, isSuccess = true)
+                                is NetworkResult.Error -> InlineResultBanner(message = uState.arabicMessage, isSuccess = false)
+                                else -> Unit
+                            }
+                        }
+
                         val isSaving = saveState is NetworkResult.Loading
+                        val isUpdating = updateDesignState is NetworkResult.Loading
+                        if (editingSolarDesign != null && session.isAuthenticated) {
+                            Button(
+                                onClick = {
+                                    clientViewModel.updateSavedSolarDesignFromCalculator(
+                                        designId = editingSolarDesign!!.id,
+                                        title = designTitle
+                                    )
+                                },
+                                enabled = !isUpdating && !isSaving,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("calc_update_active_design_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = SolarAmberAccent)
+                            ) {
+                                if (isUpdating) {
+                                    CircularProgressIndicator(color = SolarWhite, modifier = Modifier.size(20.dp))
+                                } else {
+                                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("حفظ التعديلات على التصميم")
+                                }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = {
@@ -624,7 +704,7 @@ fun SolarCalculatorScreen(
                                         clientViewModel.saveSolarDesign(designTitle)
                                     }
                                 },
-                                enabled = !isSaving,
+                                enabled = !isSaving && !isUpdating,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -636,7 +716,13 @@ fun SolarCalculatorScreen(
                                 } else {
                                     Icon(Icons.Default.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (session.isAuthenticated) "حفظ التصميم" else "سجّل للحفظ")
+                                    Text(
+                                        when {
+                                            !session.isAuthenticated -> "سجّل للحفظ"
+                                            editingSolarDesign != null -> "حفظ كتصميم جديد"
+                                            else -> "حفظ التصميم"
+                                        }
+                                    )
                                 }
                             }
 
@@ -794,6 +880,36 @@ fun SolarCalculatorScreen(
                                                             color = SolarTextSecondary
                                                         )
                                                     }
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                clientViewModel.openSavedDesignInCalculator(saved)
+                                                            },
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .testTag("calc_open_design_${saved.id}")
+                                                        ) {
+                                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("فتح في الحاسبة")
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                clientViewModel.clearUpdateDesignState()
+                                                                editingMetadataDesign = saved
+                                                            },
+                                                            modifier = Modifier
+                                                                .weight(0.8f)
+                                                                .testTag("calc_edit_design_${saved.id}")
+                                                        ) {
+                                                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("تعديل")
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -851,9 +967,33 @@ fun SolarCalculatorScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { inspectedDesign = null }) {
-                    Text("إغلاق")
+                TextButton(
+                    onClick = {
+                        clientViewModel.openSavedDesignInCalculator(design)
+                        inspectedDesign = null
+                    }
+                ) {
+                    Text("فتح في الحاسبة")
                 }
+            }
+        )
+    }
+
+    editingMetadataDesign?.let { target ->
+        EditSavedSolarDesignDialog(
+            design = target,
+            updateState = updateDesignState,
+            onSave = { newTitle, newDailyKwh, newPeakWatts ->
+                clientViewModel.updateSavedSolarDesignMetadata(
+                    original = target,
+                    newTitle = newTitle,
+                    newDailyKwhText = newDailyKwh,
+                    newTotalLoadWattsText = newPeakWatts
+                )
+            },
+            onDismiss = {
+                clientViewModel.clearUpdateDesignState()
+                editingMetadataDesign = null
             }
         )
     }
@@ -881,6 +1021,72 @@ fun SolarCalculatorScreen(
             }
         )
     }
+}
+
+@Composable
+private fun EditSavedSolarDesignDialog(
+    design: SavedSolarDesign,
+    updateState: NetworkResult<SavedSolarDesign>?,
+    onSave: (String, String, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var title by rememberSaveable(design.id) { mutableStateOf(design.title) }
+    var dailyKwhText by rememberSaveable(design.id) { mutableStateOf(design.dailyKwh.toString()) }
+    var peakLoadText by rememberSaveable(design.id) {
+        mutableStateOf(if (design.totalLoadWatts > 0.0) design.totalLoadWatts.toInt().toString() else "")
+    }
+    val isLoading = updateState is NetworkResult.Loading
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل التصميم المحفوظ") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (updateState is NetworkResult.Error) {
+                    InlineResultBanner(updateState.arabicMessage, isSuccess = false)
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("اسم التصميم") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_saved_design_title_input")
+                )
+                OutlinedTextField(
+                    value = dailyKwhText,
+                    onValueChange = { dailyKwhText = it },
+                    label = { Text("الاستهلاك اليومي (kWh)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_saved_design_kwh_input")
+                )
+                OutlinedTextField(
+                    value = peakLoadText,
+                    onValueChange = { peakLoadText = it },
+                    label = { Text("الأحمال اللحظية (واط - اختياري)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_saved_design_watts_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title, dailyKwhText, peakLoadText) },
+                enabled = !isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                modifier = Modifier.testTag("edit_saved_design_save_button")
+            ) {
+                Text(if (isLoading) "جاري الحفظ..." else "حفظ التعديلات")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }
 
 @Composable

@@ -652,7 +652,7 @@ class NetworkClientFactory(
                                 val entityKeys = setOf(
                                     "product", "order", "engineer",
                                     "installation", "maintenance", "task", "request",
-                                    "design", "rating"
+                                    "design", "solar_design", "rating", "product_rating", "review"
                                 )
                                 if (dataVal.size == 1) {
                                     val singleKey = dataVal.keys.firstOrNull()?.toString()
@@ -667,21 +667,27 @@ class NetworkClientFactory(
                                 val listKeys = listOf(
                                     "products", "orders", "vendor_orders", "seller_orders", "engineers",
                                     "installations", "maintenance", "tasks", "requests",
-                                    "designs", "solar_designs", "ratings", "notifications", "items", "rows", "list"
+                                    "designs", "solar_designs", "ratings", "product_ratings", "reviews",
+                                    "notifications", "items", "rows", "list"
                                 )
                                 val foundListKey = listKeys.firstOrNull { mutableObj[it] is List<*> }
                                 val entityKeys = setOf(
                                     "product", "order", "engineer",
                                     "installation", "maintenance", "task", "request",
-                                    "design", "rating"
+                                    "design", "solar_design", "rating", "product_rating", "review"
                                 )
                                 val foundEntityKey = entityKeys.firstOrNull { mutableObj[it] is Map<*, *> }
                                 if (foundListKey != null) {
                                     val wrapper = mutableMapOf<String, Any?>(
                                         foundListKey to mutableObj[foundListKey]
                                     )
-                                    if (mutableObj.containsKey("total_sales")) {
-                                        wrapper["total_sales"] = mutableObj["total_sales"]
+                                    listOf(
+                                        "total_sales", "average_rating", "rating_avg",
+                                        "ratings_count", "rating_count", "unread_count"
+                                    ).forEach { metaKey ->
+                                        if (mutableObj.containsKey(metaKey)) {
+                                            wrapper[metaKey] = mutableObj[metaKey]
+                                        }
                                     }
                                     mutableObj["data"] = wrapper
                                     modified = true

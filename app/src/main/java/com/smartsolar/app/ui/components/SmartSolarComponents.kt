@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,8 +55,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +79,7 @@ import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.OrderStatus
+import com.smartsolar.app.domain.model.ProductRating
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.TrackingStepState
 import com.smartsolar.app.domain.model.TrackingStepUi
@@ -893,5 +897,77 @@ fun GuestAuthPromptCard(
             }
         }
     }
+}
+
+@Composable
+fun RateProductDialog(
+    productName: String,
+    submitState: NetworkResult<ProductRating>?,
+    onSubmit: (Int, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var stars by rememberSaveable(productName) { mutableIntStateOf(5) }
+    var comment by rememberSaveable(productName) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تقييم المنتج: $productName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("اختر تقييمك للمنتج من 1 إلى 5 نجوم:")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (i in 1..5) {
+                        IconButton(
+                            onClick = { stars = i },
+                            modifier = Modifier.testTag("product_rating_star_$i")
+                        ) {
+                            Icon(
+                                imageVector = if (i <= stars) Icons.Default.Star else Icons.Outlined.StarBorder,
+                                contentDescription = "$i نجوم",
+                                tint = SolarAmberAccent,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = comment,
+                    onValueChange = { comment = it },
+                    label = { Text("رأيك حول جودة المنتج (اختياري)") },
+                    minLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("product_rating_comment_input")
+                )
+                when (submitState) {
+                    is NetworkResult.Success -> InlineResultBanner(submitState.message, isSuccess = true)
+                    is NetworkResult.Error -> InlineResultBanner(submitState.arabicMessage, isSuccess = false)
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            if (submitState is NetworkResult.Success) {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                ) {
+                    Text("تم")
+                }
+            } else {
+                Button(
+                    onClick = { onSubmit(stars, comment) },
+                    enabled = submitState !is NetworkResult.Loading,
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                    modifier = Modifier.testTag("product_rating_submit_button")
+                ) {
+                    Text(if (submitState is NetworkResult.Loading) "جاري الإرسال..." else "إرسال التقييم")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
 }
 

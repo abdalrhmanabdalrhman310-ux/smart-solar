@@ -19,8 +19,11 @@ import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.EngineerProfile
 import com.smartsolar.app.domain.model.EngineerRating
 import com.smartsolar.app.domain.model.Order
+import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
+import com.smartsolar.app.domain.model.ProductRating
+import com.smartsolar.app.domain.model.ProductRatingsSummary
 import com.smartsolar.app.domain.model.SavedSolarDesign
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
@@ -28,6 +31,7 @@ import com.smartsolar.app.domain.model.SolarAssumptions
 import com.smartsolar.app.domain.model.SolarDesignResult
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.YemenLocaleUtils
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +68,17 @@ class ClientViewModel(
 
     private val _selectedProduct = MutableStateFlow<Product?>(null)
     val selectedProduct: StateFlow<Product?> = _selectedProduct.asStateFlow()
+
+    private val _selectedProductRatingsState = MutableStateFlow<NetworkResult<ProductRatingsSummary>?>(null)
+    val selectedProductRatingsState: StateFlow<NetworkResult<ProductRatingsSummary>?> = _selectedProductRatingsState.asStateFlow()
+
+    private val _productRatingSubmitState = MutableStateFlow<NetworkResult<ProductRating>?>(null)
+    val productRatingSubmitState: StateFlow<NetworkResult<ProductRating>?> = _productRatingSubmitState.asStateFlow()
+
+    private val _locallyRatedProductOrderKeys = MutableStateFlow<Set<String>>(emptySet())
+    val locallyRatedProductOrderKeys: StateFlow<Set<String>> = _locallyRatedProductOrderKeys.asStateFlow()
+
+    private var productsLoadJob: Job? = null
 
     // Cart
     val cartItems: StateFlow<List<CartItem>> = sessionPreferences.cartItemsFlow
@@ -125,6 +140,12 @@ class ClientViewModel(
     private val _savedDesignsState = MutableStateFlow<NetworkResult<List<SavedSolarDesign>>?>(null)
     val savedDesignsState: StateFlow<NetworkResult<List<SavedSolarDesign>>?> = _savedDesignsState.asStateFlow()
 
+    private val _editingSolarDesign = MutableStateFlow<SavedSolarDesign?>(null)
+    val editingSolarDesign: StateFlow<SavedSolarDesign?> = _editingSolarDesign.asStateFlow()
+
+    private val _updateDesignState = MutableStateFlow<NetworkResult<SavedSolarDesign>?>(null)
+    val updateDesignState: StateFlow<NetworkResult<SavedSolarDesign>?> = _updateDesignState.asStateFlow()
+
     private val _deleteDesignState = MutableStateFlow<NetworkResult<Unit>?>(null)
     val deleteDesignState: StateFlow<NetworkResult<Unit>?> = _deleteDesignState.asStateFlow()
 
@@ -167,6 +188,9 @@ class ClientViewModel(
     private val _notificationsState = MutableStateFlow<NetworkResult<List<AppNotification>>>(NetworkResult.Loading)
     val notificationsState: StateFlow<NetworkResult<List<AppNotification>>> = _notificationsState.asStateFlow()
 
+    private val _notificationActionState = MutableStateFlow<NetworkResult<Unit>?>(null)
+    val notificationActionState: StateFlow<NetworkResult<Unit>?> = _notificationActionState.asStateFlow()
+
     fun loadHomeData(isAuthenticated: Boolean = true) {
         loadProducts()
         if (isAuthenticated) {
@@ -184,7 +208,8 @@ class ClientViewModel(
     ) {
         _selectedCategory.value = category
         _searchQuery.value = query
-        viewModelScope.launch {
+        productsLoadJob?.cancel()
+        productsLoadJob = viewModelScope.launch {
             _productsState.value = NetworkResult.Loading
             _productsState.value = catalogRepository.fetchProducts(
                 category = category,
@@ -193,8 +218,125 @@ class ClientViewModel(
         }
     }
 
+    fun resetProductFilters() {
+        loadProducts(category = ProductCategory.ALL, query = "")
+    }
+
     fun selectProduct(product: Product) {
         _selectedProduct.value = product
+        loadProductRatings(product.id)
+    }
+
+    fun loadProductRatings(productId: Long) {
+        if (productId <= 0L) return
+        viewModelScope.launch {
+            _selectedProductRatingsState.value = NetworkResult.Loading
+            val res = catalogRepository.fetchProductRatings(productId)
+            if (res is NetworkResult.Success) {
+                val summary = res.data
+                _selectedProductRatingsState.value = res
+                _selectedProduct.value = _selectedProduct.value?.let { current ->
+                    if (current.id == productId) {
+                        current.copy(
+                            averageRating = summary.averageRating,
+                            ratingsCount = summary.ratingsCount,
+                            ratings = summary.ratings
+                        )
+                    } else current
+                }
+                val currentProducts = (_productsState.value as? NetworkResult.Success)?.data
+                if (currentProducts != null) {
+                    _productsState.value = NetworkResult.Success(
+                        currentProducts.map { prod ->
+                            if (prod.id == productId) {
+                                prod.copy(
+                                    averageRating = summary.averageRating,
+                                    ratingsCount = summary.ratingsCount,
+                                    ratings = summary.ratings
+                                )
+                            } else prod
+                        }
+                    )
+                }
+            } else if (res is NetworkResult.Error && res.type == NetworkErrorType.HTTP_NOT_FOUND) {
+                val embedded = _selectedProduct.value?.takeIf { it.id == productId }
+                if (embedded != null && (embedded.ratings.isNotEmpty() || embedded.ratingsCount > 0)) {
+                    _selectedProductRatingsState.value = NetworkResult.Success(
+                        ProductRatingsSummary(
+                            ratings = embedded.ratings,
+                            averageRating = embedded.averageRating,
+                            ratingsCount = embedded.ratingsCount
+                        )
+                    )
+                } else {
+                    _selectedProductRatingsState.value = res
+                }
+            } else {
+                _selectedProductRatingsState.value = res
+            }
+        }
+    }
+
+    fun isProductRatedForOrder(productId: Long, orderId: Long): Boolean {
+        val key = "${orderId}_${productId}"
+        if (key in _locallyRatedProductOrderKeys.value) return true
+        val ratings = (_selectedProductRatingsState.value as? NetworkResult.Success)?.data?.ratings
+            ?: _selectedProduct.value?.takeIf { it.id == productId }?.ratings
+            ?: emptyList()
+        return ratings.any { it.orderId == orderId && it.productId == productId }
+    }
+
+    fun hasDeliveredPurchase(productId: Long): Boolean {
+        val orders = (_ordersState.value as? NetworkResult.Success)?.data.orEmpty()
+        return orders.any { order ->
+            order.status == OrderStatus.DELIVERED &&
+                order.items.any { it.productId == productId }
+        }
+    }
+
+    fun findEligibleOrderIdForProductRating(productId: Long, currentUserId: Long = 0L): Long? {
+        val orders = (_ordersState.value as? NetworkResult.Success)?.data.orEmpty()
+        val deliveredOrders = orders.filter { order ->
+            order.status == OrderStatus.DELIVERED &&
+                order.items.any { it.productId == productId } &&
+                (currentUserId <= 0L || order.clientId <= 0L || order.clientId == currentUserId)
+        }
+        return deliveredOrders.firstOrNull { !isProductRatedForOrder(productId, it.id) }?.id
+    }
+
+    fun submitProductRating(
+        productId: Long,
+        orderId: Long,
+        stars: Int,
+        comment: String
+    ) {
+        val key = "${orderId}_${productId}"
+        if (isProductRatedForOrder(productId, orderId)) {
+            _productRatingSubmitState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "تم تقييم هذا المنتج ضمن هذا الطلب مسبقاً ولا يمكن تكرار التقييم."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _productRatingSubmitState.value = NetworkResult.Loading
+            val res = catalogRepository.submitProductRating(
+                productId = productId,
+                orderId = orderId,
+                stars = stars,
+                comment = comment
+            )
+            if (res is NetworkResult.Success) {
+                _locallyRatedProductOrderKeys.value = _locallyRatedProductOrderKeys.value + key
+                loadProductRatings(productId)
+                loadProducts()
+            }
+            _productRatingSubmitState.value = res
+        }
+    }
+
+    fun clearProductRatingSubmitState() {
+        _productRatingSubmitState.value = null
     }
 
     fun addToCart(product: Product, quantity: Int = 1) {
@@ -315,6 +457,7 @@ class ClientViewModel(
                     if (orderRes is NetworkResult.Success) {
                         sessionPreferences.saveCartItems(emptyList())
                         loadOrders()
+                        loadNotifications()
                     }
                     _checkoutState.value = orderRes
                 }
@@ -399,6 +542,7 @@ class ClientViewModel(
             when (val res = catalogRepository.requestOrderCancellation(order.id, cleanReason)) {
                 is NetworkResult.Success -> {
                     loadOrders()
+                    loadNotifications()
                     _orderActionState.value = NetworkResult.Success(Unit, res.message)
                 }
                 is NetworkResult.Error -> _orderActionState.value = res
@@ -410,9 +554,10 @@ class ClientViewModel(
     fun deleteClientOrder(orderId: Long) {
         viewModelScope.launch {
             _orderActionState.value = NetworkResult.Loading
-            val res = catalogRepository.deleteOrder(orderId)
+            val res = catalogRepository.deleteOrder(orderId, allowCancelFallback = false)
             if (res is NetworkResult.Success) {
                 loadOrders()
+                loadNotifications()
             }
             _orderActionState.value = res
         }
@@ -559,6 +704,7 @@ class ClientViewModel(
             when (val res = servicesRepository.requestServiceTaskCancellation(task.id, task.serviceType, cleanReason)) {
                 is NetworkResult.Success -> {
                     loadClientServiceRequests()
+                    loadNotifications()
                     _serviceTaskActionState.value = NetworkResult.Success(Unit, res.message)
                 }
                 is NetworkResult.Error -> _serviceTaskActionState.value = res
@@ -571,12 +717,13 @@ class ClientViewModel(
         viewModelScope.launch {
             _serviceTaskActionState.value = NetworkResult.Loading
             val res = if (task.serviceType == ServiceType.INSTALLATION) {
-                servicesRepository.deleteInstallationRequest(task.id)
+                servicesRepository.deleteInstallationRequest(task.id, allowCancelFallback = false)
             } else {
-                servicesRepository.deleteMaintenanceRequest(task.id)
+                servicesRepository.deleteMaintenanceRequest(task.id, allowCancelFallback = false)
             }
             if (res is NetworkResult.Success) {
                 loadClientServiceRequests()
+                loadNotifications()
             }
             _serviceTaskActionState.value = res
         }
@@ -766,6 +913,126 @@ class ClientViewModel(
         }
     }
 
+    fun openSavedDesignInCalculator(saved: SavedSolarDesign) {
+        _editingSolarDesign.value = saved
+        _saveDesignState.value = null
+        _updateDesignState.value = null
+        if (saved.panelWatts > 0) {
+            _assumptions.value = _assumptions.value.copy(singlePanelWatts = saved.panelWatts)
+        }
+        if (saved.appliances.isNotEmpty()) {
+            _calculatorMode.value = CalculatorInputMode.APPLIANCES_BATCH
+            _batchDrafts.value = saved.appliances.map { app ->
+                BatchApplianceDraft(
+                    id = "row_${batchRowSequence++}",
+                    name = app.name,
+                    wattsText = formatNumericText(app.powerWatts),
+                    quantityText = app.quantity.toString(),
+                    hoursText = formatNumericText(app.dailyHours)
+                )
+            }
+        } else {
+            _calculatorMode.value = CalculatorInputMode.DIRECT_TOTAL_CONSUMPTION
+            _directInputIsMonthly.value = false
+            _directConsumptionText.value = formatNumericText(saved.dailyKwh)
+            _directPeakLoadWattsText.value = if (saved.totalLoadWatts > 0.0) formatNumericText(saved.totalLoadWatts) else ""
+        }
+        recalculateDesign()
+    }
+
+    fun clearEditingSolarDesign() {
+        _editingSolarDesign.value = null
+    }
+
+    fun updateSavedSolarDesignFromCalculator(designId: Long, title: String) {
+        recalculateDesign()
+        val result = _designResult.value
+        if (result.dailyConsumptionKwh <= 0.0) {
+            _updateDesignState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال الأحمال أو إجمالي الاستهلاك أولاً لتحديث التصميم."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _updateDesignState.value = NetworkResult.Loading
+            val res = servicesRepository.updateSolarDesign(designId, title, result, _appliances.value)
+            _updateDesignState.value = res
+            if (res is NetworkResult.Success) {
+                _editingSolarDesign.value = res.data
+                loadSavedSolarDesigns()
+            }
+        }
+    }
+
+    fun updateSavedSolarDesignMetadata(
+        original: SavedSolarDesign,
+        newTitle: String,
+        newDailyKwhText: String,
+        newTotalLoadWattsText: String
+    ) {
+        val cleanTitle = newTitle.trim()
+        if (cleanTitle.length < 2) {
+            _updateDesignState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال اسم واضح للتصميم (حرفان على الأقل)."
+            )
+            return
+        }
+        val parsedDaily = YemenLocaleUtils.normalizeDigits(newDailyKwhText).trim().toDoubleOrNull()
+        val parsedPeak = YemenLocaleUtils.normalizeDigits(newTotalLoadWattsText).trim().toDoubleOrNull()
+        if (parsedDaily == null || parsedDaily <= 0.0) {
+            _updateDesignState.value = NetworkResult.Error(
+                NetworkErrorType.VALIDATION_ERROR,
+                "يرجى إدخال الاستهلاك اليومي (kWh) بشكل صحيح."
+            )
+            return
+        }
+        val baseAssumptions = _assumptions.value.copy(
+            singlePanelWatts = original.panelWatts.takeIf { it > 0 } ?: _assumptions.value.singlePanelWatts
+        )
+        val sameDailyAndPeak = kotlin.math.abs(parsedDaily - original.dailyKwh) < 0.01 &&
+            (parsedPeak == null || kotlin.math.abs(parsedPeak - original.totalLoadWatts) < 1.0)
+        val computedResult = if (sameDailyAndPeak && original.appliances.isNotEmpty()) {
+            SolarSystemCalculator.calculate(original.appliances, baseAssumptions)
+        } else {
+            SolarSystemCalculator.calculateFromTotalConsumption(
+                dailyConsumptionKwh = parsedDaily,
+                peakLoadWatts = parsedPeak?.takeIf { it > 0.0 },
+                assumptions = baseAssumptions
+            )
+        }
+        val appliancesToSend = if (sameDailyAndPeak) original.appliances else emptyList()
+        viewModelScope.launch {
+            _updateDesignState.value = NetworkResult.Loading
+            val res = servicesRepository.updateSolarDesign(
+                designId = original.id,
+                title = cleanTitle,
+                design = computedResult,
+                appliances = appliancesToSend
+            )
+            _updateDesignState.value = res
+            if (res is NetworkResult.Success) {
+                if (_editingSolarDesign.value?.id == original.id) {
+                    _editingSolarDesign.value = res.data
+                }
+                loadSavedSolarDesigns()
+            }
+        }
+    }
+
+    fun clearUpdateDesignState() {
+        _updateDesignState.value = null
+    }
+
+    private fun formatNumericText(value: Double): String {
+        return if (value % 1.0 == 0.0) {
+            value.toInt().toString()
+        } else {
+            String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+        }
+    }
+
     fun saveSolarDesign(title: String) {
         recalculateDesign()
         val result = _designResult.value
@@ -803,6 +1070,9 @@ class ClientViewModel(
             val res = servicesRepository.deleteSolarDesign(designId)
             _deleteDesignState.value = res
             if (res is NetworkResult.Success) {
+                if (_editingSolarDesign.value?.id == designId) {
+                    _editingSolarDesign.value = null
+                }
                 loadSavedSolarDesigns()
             }
         }
@@ -911,6 +1181,7 @@ class ClientViewModel(
             if (res is NetworkResult.Success) {
                 _selectedEngineerForRequest.value = null
                 loadClientServiceRequests()
+                loadNotifications()
             }
             _installationSubmitState.value = res
         }
@@ -968,6 +1239,7 @@ class ClientViewModel(
             if (res is NetworkResult.Success) {
                 _selectedEngineerForRequest.value = null
                 loadClientServiceRequests()
+                loadNotifications()
             }
             _maintenanceSubmitState.value = res
         }
@@ -1056,6 +1328,35 @@ class ClientViewModel(
                 )
             }
         }
+    }
+
+    fun deleteNotification(notificationId: Long) {
+        viewModelScope.launch {
+            _notificationActionState.value = NetworkResult.Loading
+            val res = servicesRepository.deleteNotification(notificationId)
+            if (res is NetworkResult.Success) {
+                val current = (_notificationsState.value as? NetworkResult.Success)?.data.orEmpty()
+                _notificationsState.value = NetworkResult.Success(
+                    current.filterNot { it.id == notificationId }
+                )
+            }
+            _notificationActionState.value = res
+        }
+    }
+
+    fun deleteAllNotifications() {
+        viewModelScope.launch {
+            _notificationActionState.value = NetworkResult.Loading
+            val res = servicesRepository.deleteAllNotifications()
+            if (res is NetworkResult.Success) {
+                _notificationsState.value = NetworkResult.Success(emptyList())
+            }
+            _notificationActionState.value = res
+        }
+    }
+
+    fun clearNotificationActionState() {
+        _notificationActionState.value = null
     }
 
     companion object {

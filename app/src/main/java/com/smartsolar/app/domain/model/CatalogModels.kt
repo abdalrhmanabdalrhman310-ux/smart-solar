@@ -23,6 +23,23 @@ enum class ProductCategory(val apiValue: String, val arabicLabel: String) {
     }
 }
 
+data class ProductRating(
+    val id: Long = 0L,
+    val productId: Long = 0L,
+    val orderId: Long = 0L,
+    val clientId: Long = 0L,
+    val clientName: String = "عميل",
+    val stars: Int = 5,
+    val comment: String = "",
+    val createdAt: String = ""
+)
+
+data class ProductRatingsSummary(
+    val ratings: List<ProductRating> = emptyList(),
+    val averageRating: Double = 0.0,
+    val ratingsCount: Int = 0
+)
+
 data class Product(
     val id: Long,
     val vendorId: Long = 0L,
@@ -36,7 +53,10 @@ data class Product(
     val stock: Int,
     val imageUrl: String = "",
     val isFeatured: Boolean = false,
-    val createdAt: String = ""
+    val createdAt: String = "",
+    val averageRating: Double = 0.0,
+    val ratingsCount: Int = 0,
+    val ratings: List<ProductRating> = emptyList()
 ) {
     val isAvailable: Boolean get() = stock > 0
 }
@@ -117,6 +137,15 @@ data class Order(
 
     val canRequestCancellation: Boolean
         get() = status.isCancellableByClient &&
+            cancellationStatus != CancellationRequestStatus.PENDING &&
+            cancellationStatus != CancellationRequestStatus.APPROVED
+
+    val canDeleteFromClientHistory: Boolean
+        get() = status == OrderStatus.DELIVERED || status == OrderStatus.CANCELLED
+
+    val isEditableByClient: Boolean
+        get() = status != OrderStatus.DELIVERED &&
+            status != OrderStatus.CANCELLED &&
             cancellationStatus != CancellationRequestStatus.PENDING &&
             cancellationStatus != CancellationRequestStatus.APPROVED
 

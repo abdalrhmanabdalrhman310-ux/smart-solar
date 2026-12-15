@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -255,6 +257,8 @@ fun VendorProductsScreen(
     val productsState by vendorViewModel.productsState.collectAsState()
     val deleteState by vendorViewModel.deleteProductState.collectAsState()
     var productToDelete by remember { mutableStateOf<Product?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedCategory by rememberSaveable { mutableStateOf(ProductCategory.ALL) }
 
     LaunchedEffect(session.userId) {
         vendorViewModel.loadVendorProducts(session.userId)
@@ -286,6 +290,46 @@ fun VendorProductsScreen(
                 else -> Unit
             }
 
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("ابحث في منتجات متجرك...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vendor_products_search_input")
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ProductCategory.entries) { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat.arabicLabel) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SolarGreenPrimary,
+                            selectedLabelColor = SolarWhite
+                        )
+                    )
+                }
+                if (selectedCategory != ProductCategory.ALL || searchQuery.isNotBlank()) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                selectedCategory = ProductCategory.ALL
+                                searchQuery = ""
+                            },
+                            label = { Text("إعادة ضبط") },
+                            modifier = Modifier.testTag("vendor_products_reset_filter")
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
             when (val state = productsState) {
                 NetworkResult.Loading -> LoadingStateView("جاري تحميل منتجات المتجر...")
                 is NetworkResult.Error -> ErrorStateView(
@@ -294,6 +338,13 @@ fun VendorProductsScreen(
                     onOpenServerSettings = onOpenServerSettings
                 )
                 is NetworkResult.Success -> {
+                    val filteredProducts = state.data.filter { prod ->
+                        val catMatch = selectedCategory == ProductCategory.ALL || prod.category == selectedCategory
+                        val qMatch = searchQuery.isBlank() ||
+                            prod.name.contains(searchQuery, ignoreCase = true) ||
+                            prod.description.contains(searchQuery, ignoreCase = true)
+                        catMatch && qMatch
+                    }
                     if (state.data.isEmpty()) {
                         EmptyStateView(
                             title = "لا توجد منتجات في متجرك",
@@ -301,12 +352,22 @@ fun VendorProductsScreen(
                             actionLabel = "إضافة منتج الآن",
                             onActionClick = onAddProduct
                         )
+                    } else if (filteredProducts.isEmpty()) {
+                        EmptyStateView(
+                            title = "لا توجد منتجات مطابقة",
+                            subtitle = "جرّب تغيير التصنيف أو كلمة البحث.",
+                            actionLabel = "إعادة ضبط الفلتر",
+                            onActionClick = {
+                                selectedCategory = ProductCategory.ALL
+                                searchQuery = ""
+                            }
+                        )
                     } else {
                         LazyColumn(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             contentPadding = PaddingValues(bottom = 80.dp)
                         ) {
-                            items(state.data, key = { it.id }) { product ->
+                            items(filteredProducts, key = { it.id }) { product ->
                                 SolarCard(modifier = Modifier.fillMaxWidth()) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -490,8 +551,20 @@ fun VendorProductFormScreen(
                         )
                     }
 
+                    if (editingProduct != null && editingProduct.imageUrl.isNotBlank() && imageUri == null) {
+                        Text("الصورة الحالية للمنتج:", style = MaterialTheme.typography.labelLarge)
+                        SolarNetworkImage(
+                            imageUrl = editingProduct.imageUrl,
+                            contentDescription = editingProduct.name,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+
                     SingleImagePickerField(
-                        label = "صورة المنتج",
+                        label = if (editingProduct == null) "صورة المنتج" else "تغيير صورة المنتج (اختياري)",
                         selectedUri = imageUri,
                         onImageSelected = { imageUri = it },
                         testTag = "vendor_product_image_picker"
@@ -539,6 +612,7 @@ fun VendorOrdersScreen(
     val ordersState by vendorViewModel.ordersState.collectAsState()
     val statusUpdateState by vendorViewModel.orderStatusUpdateState.collectAsState()
     var inspectedOrder by remember { mutableStateOf<Order?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf<OrderStatus?>(null) }
 
     val vendorControllableStatuses = remember {
         listOf(
@@ -574,6 +648,43 @@ fun VendorOrdersScreen(
                 .padding(innerPadding)
                 .padding(16.dp)
         ) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = statusFilter == null,
+                        onClick = { statusFilter = null },
+                        label = { Text("الكل") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SolarGreenPrimary,
+                            selectedLabelColor = SolarWhite
+                        )
+                    )
+                }
+                items(vendorControllableStatuses) { st ->
+                    FilterChip(
+                        selected = statusFilter == st,
+                        onClick = { statusFilter = st },
+                        label = { Text(st.arabicLabel) },
+                        modifier = Modifier.testTag("vendor_orders_filter_${st.apiValue}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SolarGreenPrimary,
+                            selectedLabelColor = SolarWhite
+                        )
+                    )
+                }
+                if (statusFilter != null) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { statusFilter = null },
+                            label = { Text("إعادة ضبط") },
+                            modifier = Modifier.testTag("vendor_orders_reset_filter")
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
             when (val state = ordersState) {
                 NetworkResult.Loading -> LoadingStateView("جاري تحميل الطلبات...")
                 is NetworkResult.Error -> ErrorStateView(
@@ -582,14 +693,24 @@ fun VendorOrdersScreen(
                     onOpenServerSettings = onOpenServerSettings
                 )
                 is NetworkResult.Success -> {
+                    val filteredOrders = state.data.filter {
+                        statusFilter == null || it.status == statusFilter
+                    }
                     if (state.data.isEmpty()) {
                         EmptyStateView(
                             title = "لا توجد طلبات حتى الآن",
                             subtitle = "ستظهر هنا جميع طلبات العملاء التي تتضمن منتجاتك."
                         )
+                    } else if (filteredOrders.isEmpty()) {
+                        EmptyStateView(
+                            title = "لا توجد طلبات في هذه الحالة",
+                            subtitle = "جرّب اختيار حالة أخرى أو إعادة ضبط التصفية.",
+                            actionLabel = "إعادة ضبط الفلتر",
+                            onActionClick = { statusFilter = null }
+                        )
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(state.data, key = { it.id }) { order ->
+                            items(filteredOrders, key = { it.id }) { order ->
                                 VendorOrderCard(
                                     order = order,
                                     onClick = {

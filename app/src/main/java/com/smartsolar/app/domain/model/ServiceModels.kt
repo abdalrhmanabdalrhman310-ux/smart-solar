@@ -193,6 +193,9 @@ data class ServiceTask(
             cancellationStatus != CancellationRequestStatus.PENDING &&
             cancellationStatus != CancellationRequestStatus.APPROVED
 
+    val canDeleteFromClientHistory: Boolean
+        get() = status == TaskStatus.COMPLETED || status == TaskStatus.CANCELLED
+
     fun buildTrackingSteps(): List<TrackingStepUi> {
         val historyByStatus = statusHistory.associateBy { it.status.trim().lowercase() }
         fun histTimestamp(vararg keys: String): String =

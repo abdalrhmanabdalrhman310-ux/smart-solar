@@ -569,5 +569,75 @@ class PhpApiParsingTest {
         assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[3].state)
         assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, orderSteps[4].state)
         assertTrue(confirmedOrder.canRequestCancellation)
+        assertFalse(confirmedOrder.canDeleteFromClientHistory)
+        assertTrue(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.DELIVERED).canDeleteFromClientHistory)
+        assertTrue(confirmedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.CANCELLED).canDeleteFromClientHistory)
+
+        assertFalse(awaitingTask.canDeleteFromClientHistory)
+        assertTrue(completedTask.canDeleteFromClientHistory)
+        assertTrue(awaitingTask.copy(status = com.smartsolar.app.domain.model.TaskStatus.CANCELLED).canDeleteFromClientHistory)
+    }
+
+    @Test
+    fun `parses product ratings summary, product rating fields, and solar design appliances`() {
+        val rawRatings = """
+            {
+              "ok": true,
+              "rating_avg": "4.75",
+              "rating_count": "2",
+              "reviews": [
+                {
+                  "id": "12",
+                  "product_id": "55",
+                  "order_id": "901",
+                  "user_id": "10",
+                  "user_name": "أحمد صالح",
+                  "stars": "5",
+                  "comment": "لوح ممتاز وكفاءة عالية",
+                  "created_at": "2026-12-04 11:20:00"
+                }
+              ]
+            }
+        """.trimIndent()
+        val normRatings = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/product_ratings.php?product_id=55", rawRatings)
+        val parsedRatings = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ProductRatingsPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ProductRatingsPayloadDto::class.java)
+        ).fromJson(normRatings)
+        assertNotNull(parsedRatings?.data)
+        assertEquals(4.75, parsedRatings?.data?.ratingAvg ?: 0.0, 0.001)
+        assertEquals(2, parsedRatings?.data?.ratingCount)
+        assertEquals(1, parsedRatings?.data?.reviews?.size)
+        assertEquals(901L, parsedRatings?.data?.reviews?.firstOrNull()?.orderId)
+        assertEquals(5, parsedRatings?.data?.reviews?.firstOrNull()?.stars)
+
+        val designJson = """
+            {
+              "ok": true,
+              "data": {
+                "solar_design": {
+                  "id": "22",
+                  "design_name": "منزل تعز",
+                  "total_load_watts": "1200",
+                  "daily_consumption_kwh": "6.5",
+                  "recommended_kw": "1.8",
+                  "panels_count": "4",
+                  "batteries_count": "2",
+                  "inverter_size_kw": "3.0",
+                  "estimated_cost": "450000",
+                  "appliances": [
+                    {"name": "ثلاجة", "watts": "200", "hours": "12", "quantity": "1"}
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val normDesign = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/solar_designs.php", designJson)
+        val parsedDesign = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.SolarDesignDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.SolarDesignDto::class.java)
+        ).fromJson(normDesign)
+        assertEquals(22L, parsedDesign?.data?.id)
+        assertEquals(1, parsedDesign?.data?.appliances?.size)
+        assertEquals("ثلاجة", parsedDesign?.data?.appliances?.firstOrNull()?.name)
+        assertEquals(12.0, parsedDesign?.data?.appliances?.firstOrNull()?.hours ?: 0.0, 0.01)
     }
 }

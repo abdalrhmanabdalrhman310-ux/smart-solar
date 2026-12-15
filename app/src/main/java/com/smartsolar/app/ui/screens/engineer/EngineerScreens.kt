@@ -62,6 +62,7 @@ import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.ServiceTask
+import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
@@ -297,6 +298,7 @@ fun EngineerTasksScreen(
 ) {
     val tasksState by engineerViewModel.tasksState.collectAsState()
     var statusFilter by rememberSaveable { mutableStateOf<TaskStatus?>(null) }
+    var typeFilter by rememberSaveable { mutableStateOf<ServiceType?>(null) }
 
     LaunchedEffect(session.userId, session.engineerId) {
         engineerViewModel.loadAssignedTasks(session.userId, session.engineerId, session.email, session.fullName)
@@ -330,19 +332,64 @@ fun EngineerTasksScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
-                    selected = statusFilter == null,
-                    onClick = { statusFilter = null },
-                    label = { Text("الكل") },
+                    selected = typeFilter == null,
+                    onClick = { typeFilter = null },
+                    label = { Text("كل الأنواع") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = SolarGreenPrimary,
                         selectedLabelColor = SolarWhite
                     )
                 )
-                listOf(TaskStatus.PENDING, TaskStatus.ACCEPTED, TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED).forEach { st ->
+                ServiceType.entries.forEach { sType ->
+                    FilterChip(
+                        selected = typeFilter == sType,
+                        onClick = { typeFilter = sType },
+                        label = { Text(sType.arabicLabel) },
+                        modifier = Modifier.testTag("eng_type_filter_${sType.apiValue}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SolarGreenPrimary,
+                            selectedLabelColor = SolarWhite
+                        )
+                    )
+                }
+                if (statusFilter != null || typeFilter != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            statusFilter = null
+                            typeFilter = null
+                        },
+                        label = { Text("إعادة ضبط") },
+                        modifier = Modifier.testTag("eng_tasks_reset_filter")
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = statusFilter == null,
+                    onClick = { statusFilter = null },
+                    label = { Text("كل الحالات") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = SolarGreenPrimary,
+                        selectedLabelColor = SolarWhite
+                    )
+                )
+                listOf(
+                    TaskStatus.PENDING,
+                    TaskStatus.ACCEPTED,
+                    TaskStatus.IN_PROGRESS,
+                    TaskStatus.COMPLETED,
+                    TaskStatus.CANCELLED
+                ).forEach { st ->
                     FilterChip(
                         selected = statusFilter == st,
                         onClick = { statusFilter = st },
                         label = { Text(st.arabicLabel) },
+                        modifier = Modifier.testTag("eng_status_filter_${st.apiValue}"),
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SolarGreenPrimary,
                             selectedLabelColor = SolarWhite
@@ -360,17 +407,29 @@ fun EngineerTasksScreen(
                     onOpenServerSettings = onOpenServerSettings
                 )
                 is NetworkResult.Success -> {
-                    val filtered = state.data.filter {
-                        when (statusFilter) {
+                    val filtered = state.data.filter { task ->
+                        val typeMatch = typeFilter == null || task.serviceType == typeFilter
+                        val statusMatch = when (statusFilter) {
                             null -> true
-                            TaskStatus.PENDING -> it.status.isAwaitingEngineerAction
-                            else -> it.status == statusFilter
+                            TaskStatus.PENDING -> task.status.isAwaitingEngineerAction
+                            else -> task.status == statusFilter
                         }
+                        typeMatch && statusMatch
                     }
                     if (filtered.isEmpty()) {
+                        val hasFilter = statusFilter != null || typeFilter != null
                         EmptyStateView(
-                            title = "لا توجد مهام في هذه الحالة",
-                            subtitle = "اسحب أو اختر تصفية أخرى لعرض المهام."
+                            title = if (hasFilter) "لا توجد مهام مطابقة" else "لا توجد مهام مسندة حالياً",
+                            subtitle = if (hasFilter) "جرّب تغيير التصفية أو إعادة ضبط الفلتر." else "ستظهر هنا طلبات التركيب والصيانة المسندة لك.",
+                            actionLabel = if (hasFilter) "إعادة ضبط الفلتر" else null,
+                            onActionClick = if (hasFilter) {
+                                {
+                                    statusFilter = null
+                                    typeFilter = null
+                                }
+                            } else {
+                                null
+                            }
                         )
                     } else {
                         LazyColumn(

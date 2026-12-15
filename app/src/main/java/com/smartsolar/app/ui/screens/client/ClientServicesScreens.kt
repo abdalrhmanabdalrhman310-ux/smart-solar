@@ -388,6 +388,16 @@ fun EngineersScreen(
                         )
                     )
                 }
+                if (availabilityFilter != null) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { clientViewModel.loadEngineers(null) },
+                            label = { Text("إعادة ضبط") },
+                            modifier = Modifier.testTag("engineers_reset_filter")
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -405,7 +415,13 @@ fun EngineersScreen(
                     if (list.isEmpty()) {
                         EmptyStateView(
                             title = "لا يوجد مهندسون مطابقون",
-                            subtitle = "جرّب تغيير تصفية حالة التوفر."
+                            subtitle = "جرّب تغيير تصفية حالة التوفر.",
+                            actionLabel = if (availabilityFilter != null) "إعادة ضبط التصفية" else null,
+                            onActionClick = if (availabilityFilter != null) {
+                                { clientViewModel.loadEngineers(null) }
+                            } else {
+                                null
+                            }
                         )
                     } else {
                         LazyColumn(

@@ -78,7 +78,11 @@ class PhpIntegrationFlowTest {
     private val storedInstallations = mutableListOf<JSONObject>()
     private val storedMaintenance = mutableListOf<JSONObject>()
     private val storedDesigns = mutableListOf<JSONObject>()
+    private val storedNotifications = mutableListOf<JSONObject>()
+    private val storedProductRatings = mutableListOf<JSONObject>()
     private val recordedRequests = mutableListOf<String>()
+    private var rejectArchiveOnOrders = false
+    private var rejectUpdateOnServices = false
     private var engineerAvailabilityOnServer = "available"
     private var nextUserId = 100L
     private var nextProductId = 500L
@@ -606,6 +610,94 @@ class PhpIntegrationFlowTest {
         Unit
     }
 
+    @Test
+    fun `verifies archive fallback without cancel, update error propagation without duplicate create, product ratings, solar design update, and notification delete`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+
+        // 1. Archive -> fallback to delete (never cancel)
+        storedOrders.add(JSONObject().put("id", 910).put("order_number", "ORD-910").put("total_amount", 25000.0).put("status", "delivered"))
+        rejectArchiveOnOrders = true
+        recordedRequests.clear()
+        val orderDel = container.catalogRepository.deleteOrder(910L, allowCancelFallback = false)
+        assertTrue("Expected fallback delete success, got $orderDel", orderDel is NetworkResult.Success)
+        assertTrue(storedOrders.isEmpty())
+        rejectArchiveOnOrders = false
+
+        // 2. Service update rejects with 400 -> propagates real error and NEVER creates duplicate request
+        storedInstallations.add(JSONObject().put("id", 701).put("address", "صنعاء").put("system_capacity", "5 kW").put("status", "pending"))
+        storedMaintenance.add(JSONObject().put("id", 702).put("issue_title", "عطل").put("issue_description", "وصف").put("address", "صنعاء").put("status", "pending"))
+        rejectUpdateOnServices = true
+        val instBeforeCount = storedInstallations.size
+        val maintBeforeCount = storedMaintenance.size
+        val instUpdateErr = container.servicesRepository.updateInstallationRequest(
+            id = 701L,
+            location = "عدن",
+            systemDetails = "8 kW",
+            description = "تعديل",
+            requestedDate = "2026-12-20"
+        )
+        val maintUpdateErr = container.servicesRepository.updateMaintenanceRequest(
+            id = 702L,
+            systemDetails = "5 kW",
+            issueType = "عطل جديد",
+            faultDetails = "تفاصيل العطل المعدل",
+            location = "عدن",
+            requestedDate = "2026-12-21"
+        )
+        assertTrue(instUpdateErr is NetworkResult.Error)
+        assertTrue(maintUpdateErr is NetworkResult.Error)
+        assertEquals(instBeforeCount, storedInstallations.size)
+        assertEquals(maintBeforeCount, storedMaintenance.size)
+        rejectUpdateOnServices = false
+
+        // Also archive/delete service tasks cleanly without cancel
+        val instArchive = container.servicesRepository.deleteInstallationRequest(701L, allowCancelFallback = false)
+        val maintArchive = container.servicesRepository.deleteMaintenanceRequest(702L, allowCancelFallback = false)
+        assertTrue(instArchive is NetworkResult.Success)
+        assertTrue(maintArchive is NetworkResult.Success)
+        assertTrue(storedInstallations.none { it.optLong("id") == 701L })
+        assertTrue(storedMaintenance.none { it.optLong("id") == 702L })
+
+        // 3. product_ratings.php POST + GET
+        val rateProd = container.catalogRepository.submitProductRating(
+            productId = 501L,
+            orderId = 910L,
+            stars = 5,
+            comment = "منتج ممتاز وبطارية أصلية"
+        )
+        assertTrue("Expected product rating submit success, got $rateProd", rateProd is NetworkResult.Success)
+        val fetchedRatings = container.catalogRepository.fetchProductRatings(501L)
+        assertTrue(fetchedRatings is NetworkResult.Success)
+        val summary = (fetchedRatings as NetworkResult.Success).data
+        assertEquals(1, summary.ratingsCount)
+        assertEquals(5.0, summary.averageRating, 0.01)
+        assertEquals("منتج ممتاز وبطارية أصلية", summary.ratings.first().comment)
+
+        // 4. solar_designs.php action=update with appliances
+        storedDesigns.add(JSONObject().put("id", 31).put("design_name", "تصميم قديم").put("daily_consumption_kwh", 5.0))
+        val appliances = listOf(
+            com.smartsolar.app.domain.model.ApplianceLoad(id = "a1", name = "ثلاجة", powerWatts = 200.0, quantity = 1, dailyHours = 12.0),
+            com.smartsolar.app.domain.model.ApplianceLoad(id = "a2", name = "إنارة", powerWatts = 150.0, quantity = 1, dailyHours = 8.0)
+        )
+        val updatedResult = com.smartsolar.app.domain.calculator.SolarSystemCalculator.calculate(appliances, SolarAssumptions())
+        val designUpd = container.servicesRepository.updateSolarDesign(31L, "منظومة محدثة", updatedResult, appliances)
+        assertTrue("Expected solar design update success, got $designUpd", designUpd is NetworkResult.Success)
+        val updatedDesign = (designUpd as NetworkResult.Success).data
+        assertEquals("منظومة محدثة", updatedDesign.title)
+        assertEquals(2, updatedDesign.appliances.size)
+        assertTrue(updatedDesign.estimatedCostYer > 0.0)
+
+        // 5. notifications.php delete + delete_all
+        storedNotifications.add(JSONObject().put("id", 1).put("title", "إشعار 1").put("message", "رسالة 1").put("is_read", 0))
+        storedNotifications.add(JSONObject().put("id", 2).put("title", "إشعار 2").put("message", "رسالة 2").put("is_read", 1))
+        val delOneNotif = container.servicesRepository.deleteNotification(1L)
+        assertTrue(delOneNotif is NetworkResult.Success)
+        assertEquals(1, storedNotifications.size)
+        val delAllNotifs = container.servicesRepository.deleteAllNotifications()
+        assertTrue(delAllNotifs is NetworkResult.Success)
+        assertTrue(storedNotifications.isEmpty())
+    }
+
     private fun handleApiRequest(exchange: HttpExchange) {
         val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
         val path = exchange.requestURI.path
@@ -626,7 +718,9 @@ class PhpIntegrationFlowTest {
             path.endsWith("installations.php") -> handleInstallations(method, contentType, rawBody)
             path.endsWith("maintenance.php") -> handleMaintenance(method, contentType, rawBody)
             path.endsWith("solar_designs.php") -> handleSolarDesigns(method, rawBody)
+            path.endsWith("product_ratings.php") -> handleProductRatings(method, query, rawBody)
             path.endsWith("ratings.php") -> handleRatings(method, rawBody)
+            path.endsWith("notifications.php") -> handleNotifications(method, rawBody)
             else -> Triple(404, JSONObject().put("ok", false).put("message", "Not found"), null)
         }
 
@@ -891,6 +985,14 @@ class PhpIntegrationFlowTest {
                 existing.put("status", body.optString("status", existing.optString("status")))
                 Triple(200, JSONObject().put("ok", true).put("message", "تم تحديث حالة الطلب").put("data", existing), null)
             }
+            "archive" -> {
+                if (rejectArchiveOnOrders) {
+                    Triple(400, JSONObject().put("ok", false).put("message", "الإجراء غير مدعوم"), null)
+                } else {
+                    storedOrders.removeAll { it.optLong("id") == id }
+                    Triple(200, JSONObject().put("ok", true).put("message", "تمت أرشفة الطلب").put("data", true), null)
+                }
+            }
             "delete", "cancel" -> {
                 storedOrders.removeAll { it.optLong("id") == id }
                 Triple(200, JSONObject().put("ok", true).put("message", "تم حذف الطلب").put("data", true), null)
@@ -965,6 +1067,9 @@ class PhpIntegrationFlowTest {
                 Triple(200, JSONObject().put("ok", true).put("data", item), null)
             }
             "update" -> {
+                if (rejectUpdateOnServices) {
+                    return Triple(400, JSONObject().put("ok", false).put("message", "لا يمكن تعديل هذا الطلب بعد الاعتماد"), null)
+                }
                 val targetId = fields?.get("id")?.toLongOrNull() ?: body!!.optLong("id")
                 val addr = fields?.get("address") ?: body!!.optString("address")
                 val cap = fields?.get("system_capacity") ?: body!!.optString("system_capacity")
@@ -972,7 +1077,7 @@ class PhpIntegrationFlowTest {
                 item.put("address", addr).put("system_capacity", cap)
                 Triple(200, JSONObject().put("ok", true).put("data", item), null)
             }
-            "delete" -> {
+            "archive", "delete" -> {
                 val targetId = body!!.optLong("id")
                 storedInstallations.removeAll { it.optLong("id") == targetId }
                 Triple(200, JSONObject().put("ok", true).put("data", true), null)
@@ -1015,13 +1120,16 @@ class PhpIntegrationFlowTest {
         val action = fields?.get("action") ?: body!!.optString("action", "create")
         return when (action) {
             "update" -> {
+                if (rejectUpdateOnServices) {
+                    return Triple(400, JSONObject().put("ok", false).put("message", "تعذر تعديل طلب الصيانة"), null)
+                }
                 val targetId = fields?.get("id")?.toLongOrNull() ?: body!!.optLong("id")
                 val addr = fields?.get("address") ?: body!!.optString("address")
                 val item = storedMaintenance.firstOrNull { it.optLong("id") == targetId } ?: JSONObject().put("id", targetId)
                 item.put("address", addr)
                 Triple(200, JSONObject().put("ok", true).put("data", item), null)
             }
-            "delete" -> {
+            "archive", "delete" -> {
                 val targetId = body!!.optLong("id")
                 storedMaintenance.removeAll { it.optLong("id") == targetId }
                 Triple(200, JSONObject().put("ok", true).put("data", true), null)
@@ -1061,7 +1169,8 @@ class PhpIntegrationFlowTest {
     private fun handleSolarDesigns(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
         return if (method == "POST") {
             val body = JSONObject(rawBody)
-            if (body.optString("action") == "delete") {
+            val action = body.optString("action")
+            if (action == "delete") {
                 val id = body.optLong("id")
                 storedDesigns.removeAll { it.optLong("id") == id }
                 return Triple(200, JSONObject().put("ok", true).put("data", true), null)
@@ -1072,19 +1181,24 @@ class PhpIntegrationFlowTest {
             }
             val kwh = body.getDouble("daily_consumption_kwh")
             val kw = body.getDouble("recommended_kw")
+            val targetId = if (action == "update") body.optLong("id", 15L) else 15L
+            val savedJson = JSONObject()
+                .put("id", targetId)
+                .put("design_name", designName)
+                .put("daily_consumption_kwh", kwh)
+                .put("recommended_kw", kw)
+                .put("panels_count", body.optInt("panels_count"))
+                .put("batteries_count", body.optInt("batteries_count"))
+                .put("inverter_size_kw", body.optDouble("inverter_size_kw"))
+                .put("estimated_cost", body.optDouble("estimated_cost"))
+            if (body.has("appliances")) {
+                savedJson.put("appliances", body.getJSONArray("appliances"))
+            }
+            storedDesigns.removeAll { it.optLong("id") == targetId }
+            storedDesigns.add(savedJson)
             Triple(
                 200,
-                JSONObject().put(
-                    "ok", true
-                ).put(
-                    "data",
-                    JSONObject().put("id", 15).put("design_name", designName)
-                        .put("daily_consumption_kwh", kwh).put("recommended_kw", kw)
-                        .put("panels_count", body.optInt("panels_count"))
-                        .put("batteries_count", body.optInt("batteries_count"))
-                        .put("inverter_size_kw", body.optDouble("inverter_size_kw"))
-                        .put("estimated_cost", body.optDouble("estimated_cost"))
-                ),
+                JSONObject().put("ok", true).put("data", savedJson),
                 null
             )
         } else {
@@ -1105,6 +1219,81 @@ class PhpIntegrationFlowTest {
             val body = JSONObject(rawBody)
             assertTrue(body.has("request_id"))
             Triple(200, JSONObject().put("ok", true).put("message", "تم حفظ التقييم"), null)
+        }
+    }
+
+    private fun handleProductRatings(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        return if (method == "GET") {
+            val productId = Regex("(?:^|&)product_id=([^&]+)").find(query)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val matching = storedProductRatings.filter { it.optLong("product_id") == productId }
+            val arr = JSONArray().apply { matching.forEach { put(it) } }
+            val avg = if (matching.isEmpty()) 0.0 else matching.map { it.optInt("stars") }.average()
+            Triple(
+                200,
+                JSONObject()
+                    .put("ok", true)
+                    .put("rating_avg", avg)
+                    .put("rating_count", matching.size)
+                    .put("ratings", arr),
+                null
+            )
+        } else {
+            val body = JSONObject(rawBody)
+            val productId = body.optLong("product_id")
+            val orderId = body.optLong("order_id")
+            val stars = body.optInt("stars")
+            val item = JSONObject()
+                .put("id", storedProductRatings.size + 1)
+                .put("product_id", productId)
+                .put("order_id", orderId)
+                .put("user_id", 101)
+                .put("user_name", "عميل تجريبي")
+                .put("stars", stars)
+                .put("comment", body.optString("comment"))
+                .put("created_at", "2026-12-10 12:00:00")
+            storedProductRatings.add(item)
+            val matching = storedProductRatings.filter { it.optLong("product_id") == productId }
+            val avg = matching.map { it.optInt("stars") }.average()
+            Triple(
+                200,
+                JSONObject()
+                    .put("ok", true)
+                    .put("message", "تم إرسال تقييم المنتج بنجاح")
+                    .put("rating_avg", avg)
+                    .put("rating_count", matching.size)
+                    .put("ratings", JSONArray().apply { matching.forEach { put(it) } }),
+                null
+            )
+        }
+    }
+
+    private fun handleNotifications(method: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        return if (method == "GET") {
+            val arr = JSONArray().apply { storedNotifications.forEach { put(it) } }
+            Triple(200, JSONObject().put("ok", true).put("data", arr), null)
+        } else {
+            val body = JSONObject(rawBody)
+            when (body.optString("action")) {
+                "mark_read" -> {
+                    val id = body.optLong("id")
+                    storedNotifications.firstOrNull { it.optLong("id") == id }?.put("is_read", 1)
+                    Triple(200, JSONObject().put("ok", true).put("data", true), null)
+                }
+                "mark_all_read" -> {
+                    storedNotifications.forEach { it.put("is_read", 1) }
+                    Triple(200, JSONObject().put("ok", true).put("data", true), null)
+                }
+                "delete" -> {
+                    val id = body.optLong("id")
+                    storedNotifications.removeAll { it.optLong("id") == id }
+                    Triple(200, JSONObject().put("ok", true).put("message", "تم حذف الإشعار").put("data", true), null)
+                }
+                "delete_all" -> {
+                    storedNotifications.clear()
+                    Triple(200, JSONObject().put("ok", true).put("message", "تم حذف جميع الإشعارات").put("data", true), null)
+                }
+                else -> Triple(400, JSONObject().put("ok", false).put("message", "إجراء غير مدعوم"), null)
+            }
         }
     }
 

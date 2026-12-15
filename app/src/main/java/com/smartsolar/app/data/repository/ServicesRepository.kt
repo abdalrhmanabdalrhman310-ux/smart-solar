@@ -22,6 +22,7 @@ import com.smartsolar.app.data.remote.SubmitRatingRequestDto
 import com.smartsolar.app.data.remote.UpdateAvailabilityRequestDto
 import com.smartsolar.app.data.remote.UpdateInstallationRequestDto
 import com.smartsolar.app.data.remote.UpdateMaintenanceRequestDto
+import com.smartsolar.app.data.remote.UpdateSolarDesignRequestDto
 import com.smartsolar.app.data.remote.UpdateTaskStatusRequestDto
 import com.smartsolar.app.domain.calculator.SolarSystemCalculator
 import com.smartsolar.app.domain.model.ApplianceLoad
@@ -330,25 +331,11 @@ class ServicesRepository(
                 val resp = result.data
                 if (!resp.isOperationSuccess()) {
                     val msg = resp.resolvedMessage()
-                    if (isUnsupportedActionMessage(msg) && currentStatus == TaskStatus.PENDING) {
-                        replacePendingInstallationFallback(
-                            oldId = id,
-                            location = location,
-                            systemDetails = systemDetails,
-                            description = effectiveNotes,
-                            requestedDate = effectiveDate,
-                            engineerId = preferredEngId,
-                            siteImageUri = siteImageUri,
-                            phone = effectivePhone,
-                            roofType = effectiveRoofType
-                        )
-                    } else {
-                        NetworkResult.Error(
-                            type = NetworkErrorType.SERVER_ERROR,
-                            arabicMessage = msg.ifBlank { "تعذر تعديل طلب التركيب." },
-                            phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS
-                        )
-                    }
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = msg.ifBlank { "تعذر تعديل طلب التركيب." },
+                        phpEndpoint = PhpEndpointContract.FILE_INSTALLATIONS
+                    )
                 } else {
                     val task = resp.data?.toDomain(ServiceType.INSTALLATION) ?: ServiceTask(
                         id = id,
@@ -365,70 +352,16 @@ class ServicesRepository(
                     NetworkResult.Success(task, resp.resolvedMessage().ifBlank { "تم تعديل طلب التركيب بنجاح." })
                 }
             }
-            is NetworkResult.Error -> {
-                if (isUnsupportedActionMessage("${result.arabicMessage} ${result.technicalDetail}") &&
-                    currentStatus == TaskStatus.PENDING
-                ) {
-                    replacePendingInstallationFallback(
-                        oldId = id,
-                        location = location,
-                        systemDetails = systemDetails,
-                        description = effectiveNotes,
-                        requestedDate = effectiveDate,
-                        engineerId = preferredEngId,
-                        siteImageUri = siteImageUri,
-                        phone = effectivePhone,
-                        roofType = effectiveRoofType
-                    )
-                } else {
-                    result
-                }
-            }
+            is NetworkResult.Error -> result
             NetworkResult.Loading -> NetworkResult.Loading
         }
     }
 
-    private suspend fun replacePendingInstallationFallback(
-        oldId: Long,
-        location: String,
-        systemDetails: String,
-        description: String,
-        requestedDate: String,
-        engineerId: Long?,
-        siteImageUri: Uri?,
-        phone: String,
-        roofType: String
-    ): NetworkResult<ServiceTask> {
-        val created = createInstallationRequest(
-            location = location,
-            systemDetails = systemDetails,
-            description = description,
-            requestedDate = requestedDate,
-            engineerId = engineerId,
-            siteImageUri = siteImageUri,
-            phone = phone,
-            roofType = roofType
-        )
-        return when (created) {
-            is NetworkResult.Success -> {
-                networkFactory.safeApiCall(PhpEndpointContract.FILE_INSTALLATIONS) {
-                    api.updateInstallationTask(
-                        UpdateTaskStatusRequestDto(
-                            action = PhpEndpointContract.ACTION_UPDATE_STATUS,
-                            id = oldId,
-                            status = TaskStatus.CANCELLED.apiValue
-                        )
-                    )
-                }
-                NetworkResult.Success(created.data, "تم حفظ التعديلات على طلب التركيب بنجاح.")
-            }
-            is NetworkResult.Error -> created
-            NetworkResult.Loading -> NetworkResult.Loading
-        }
-    }
-
-    suspend fun deleteInstallationRequest(id: Long): NetworkResult<Unit> {
-        return deleteOrCancelServiceTask(id, ServiceType.INSTALLATION)
+    suspend fun deleteInstallationRequest(
+        id: Long,
+        allowCancelFallback: Boolean = false
+    ): NetworkResult<Unit> {
+        return deleteOrCancelServiceTask(id, ServiceType.INSTALLATION, allowCancelFallback)
     }
 
     suspend fun createMaintenanceRequest(
@@ -463,12 +396,14 @@ class ServicesRepository(
 
         val combinedDescription = buildMaintenanceDescription(systemDetails, faultDetails)
         val effectivePhone = phone.trim()
+        val effectiveDate = requestedDate.trim()
         val effectivePriority = priority.trim().lowercase().takeIf { it in setOf("low", "medium", "high") } ?: "medium"
         val preferredEngId = engineerId?.takeIf { it > 0L }
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
             if (imagePart != null) {
                 val engPart = preferredEngId?.let { MultipartUploadHelper.textPart(it.toString()) }
+                val datePart = effectiveDate.takeIf { it.isNotBlank() }?.let { MultipartUploadHelper.textPart(it) }
                 api.createMaintenanceMultipart(
                     action = MultipartUploadHelper.textPart("create"),
                     issueTitle = MultipartUploadHelper.textPart(issueType.trim()),
@@ -480,7 +415,9 @@ class ServicesRepository(
                     engineerId = engPart,
                     autoAssign = MultipartUploadHelper.textPart(if (preferredEngId == null) "1" else "0"),
                     assignmentMode = MultipartUploadHelper.textPart(if (preferredEngId != null) "manual" else "auto"),
-                    image = imagePart
+                    image = imagePart,
+                    preferredDate = datePart,
+                    requestedDate = datePart
                 )
             } else {
                 api.createMaintenance(
@@ -490,7 +427,8 @@ class ServicesRepository(
                         address = location.trim(),
                         phone = effectivePhone,
                         priority = effectivePriority,
-                        preferredEngineerId = preferredEngId
+                        preferredEngineerId = preferredEngId,
+                        preferredDate = effectiveDate
                     )
                 )
             }
@@ -572,12 +510,14 @@ class ServicesRepository(
 
         val combinedDescription = buildMaintenanceDescription(systemDetails, faultDetails)
         val effectivePhone = phone.trim()
+        val effectiveDate = requestedDate.trim()
         val effectivePriority = priority.trim().lowercase().takeIf { it in setOf("low", "medium", "high") } ?: "medium"
         val preferredEngId = engineerId?.takeIf { it > 0L }
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
             if (imagePart != null) {
                 val engPart = preferredEngId?.let { MultipartUploadHelper.textPart(it.toString()) }
+                val datePart = effectiveDate.takeIf { it.isNotBlank() }?.let { MultipartUploadHelper.textPart(it) }
                 api.updateMaintenanceMultipart(
                     action = MultipartUploadHelper.textPart("update"),
                     id = MultipartUploadHelper.textPart(id.toString()),
@@ -590,7 +530,9 @@ class ServicesRepository(
                     engineerId = engPart,
                     autoAssign = MultipartUploadHelper.textPart(if (preferredEngId == null) "1" else "0"),
                     assignmentMode = MultipartUploadHelper.textPart(if (preferredEngId != null) "manual" else "auto"),
-                    image = imagePart
+                    image = imagePart,
+                    preferredDate = datePart,
+                    requestedDate = datePart
                 )
             } else {
                 api.updateMaintenance(
@@ -601,7 +543,8 @@ class ServicesRepository(
                         address = location.trim(),
                         phone = effectivePhone,
                         priority = effectivePriority,
-                        preferredEngineerId = preferredEngId
+                        preferredEngineerId = preferredEngId,
+                        preferredDate = effectiveDate
                     )
                 )
             }
@@ -611,26 +554,11 @@ class ServicesRepository(
                 val resp = result.data
                 if (!resp.isOperationSuccess()) {
                     val msg = resp.resolvedMessage()
-                    if (isUnsupportedActionMessage(msg) && currentStatus == TaskStatus.PENDING) {
-                        replacePendingMaintenanceFallback(
-                            oldId = id,
-                            systemDetails = systemDetails,
-                            issueType = issueType,
-                            faultDetails = faultDetails,
-                            location = location,
-                            requestedDate = requestedDate,
-                            engineerId = preferredEngId,
-                            faultImageUri = faultImageUri,
-                            phone = effectivePhone,
-                            priority = effectivePriority
-                        )
-                    } else {
-                        NetworkResult.Error(
-                            type = NetworkErrorType.SERVER_ERROR,
-                            arabicMessage = msg.ifBlank { "تعذر تعديل طلب الصيانة." },
-                            phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE
-                        )
-                    }
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = msg.ifBlank { "تعذر تعديل طلب الصيانة." },
+                        phpEndpoint = PhpEndpointContract.FILE_MAINTENANCE
+                    )
                 } else {
                     val task = resp.data?.toDomain(ServiceType.MAINTENANCE) ?: ServiceTask(
                         id = id,
@@ -643,78 +571,21 @@ class ServicesRepository(
                         issueType = issueType.trim(),
                         description = combinedDescription,
                         engineerId = preferredEngId,
-                        requestedDate = requestedDate.trim()
+                        requestedDate = effectiveDate
                     )
                     NetworkResult.Success(task, resp.resolvedMessage().ifBlank { "تم تعديل طلب الصيانة بنجاح." })
                 }
             }
-            is NetworkResult.Error -> {
-                if (isUnsupportedActionMessage("${result.arabicMessage} ${result.technicalDetail}") &&
-                    currentStatus == TaskStatus.PENDING
-                ) {
-                    replacePendingMaintenanceFallback(
-                        oldId = id,
-                        systemDetails = systemDetails,
-                        issueType = issueType,
-                        faultDetails = faultDetails,
-                        location = location,
-                        requestedDate = requestedDate,
-                        engineerId = preferredEngId,
-                        faultImageUri = faultImageUri,
-                        phone = effectivePhone,
-                        priority = effectivePriority
-                    )
-                } else {
-                    result
-                }
-            }
+            is NetworkResult.Error -> result
             NetworkResult.Loading -> NetworkResult.Loading
         }
     }
 
-    private suspend fun replacePendingMaintenanceFallback(
-        oldId: Long,
-        systemDetails: String,
-        issueType: String,
-        faultDetails: String,
-        location: String,
-        requestedDate: String,
-        engineerId: Long?,
-        faultImageUri: Uri?,
-        phone: String,
-        priority: String
-    ): NetworkResult<ServiceTask> {
-        val created = createMaintenanceRequest(
-            systemDetails = systemDetails,
-            issueType = issueType,
-            faultDetails = faultDetails,
-            location = location,
-            requestedDate = requestedDate,
-            engineerId = engineerId,
-            faultImageUri = faultImageUri,
-            phone = phone,
-            priority = priority
-        )
-        return when (created) {
-            is NetworkResult.Success -> {
-                networkFactory.safeApiCall(PhpEndpointContract.FILE_MAINTENANCE) {
-                    api.updateMaintenanceTask(
-                        UpdateTaskStatusRequestDto(
-                            action = PhpEndpointContract.ACTION_UPDATE_STATUS,
-                            id = oldId,
-                            status = TaskStatus.CANCELLED.apiValue
-                        )
-                    )
-                }
-                NetworkResult.Success(created.data, "تم حفظ التعديلات على طلب الصيانة بنجاح.")
-            }
-            is NetworkResult.Error -> created
-            NetworkResult.Loading -> NetworkResult.Loading
-        }
-    }
-
-    suspend fun deleteMaintenanceRequest(id: Long): NetworkResult<Unit> {
-        return deleteOrCancelServiceTask(id, ServiceType.MAINTENANCE)
+    suspend fun deleteMaintenanceRequest(
+        id: Long,
+        allowCancelFallback: Boolean = false
+    ): NetworkResult<Unit> {
+        return deleteOrCancelServiceTask(id, ServiceType.MAINTENANCE, allowCancelFallback)
     }
 
     suspend fun fetchServiceTaskDetail(id: Long, type: ServiceType): NetworkResult<ServiceTask> {
@@ -809,14 +680,55 @@ class ServicesRepository(
         }
     }
 
-    private suspend fun deleteOrCancelServiceTask(id: Long, type: ServiceType): NetworkResult<Unit> {
+    private suspend fun deleteOrCancelServiceTask(
+        id: Long,
+        type: ServiceType,
+        allowCancelFallback: Boolean = false
+    ): NetworkResult<Unit> {
         val endpoint = if (type == ServiceType.INSTALLATION) {
             PhpEndpointContract.FILE_INSTALLATIONS
         } else {
             PhpEndpointContract.FILE_MAINTENANCE
         }
         val deleteFailMsg = if (type == ServiceType.INSTALLATION) "تعذر حذف طلب التركيب." else "تعذر حذف طلب الصيانة."
+        val archiveSuccessMsg = if (type == ServiceType.INSTALLATION) {
+            "تم حذف طلب التركيب من سجلك بنجاح."
+        } else {
+            "تم حذف طلب الصيانة من سجلك بنجاح."
+        }
         val deleteSuccessMsg = if (type == ServiceType.INSTALLATION) "تم حذف طلب التركيب بنجاح." else "تم حذف طلب الصيانة بنجاح."
+
+        val archiveRes = networkFactory.safeApiCall(endpoint) {
+            val req = GenericActionRequestDto(action = PhpEndpointContract.ACTION_ARCHIVE, id = id)
+            if (type == ServiceType.INSTALLATION) {
+                api.deleteInstallation(request = req, actionQuery = PhpEndpointContract.ACTION_ARCHIVE, idQuery = id)
+            } else {
+                api.deleteMaintenance(request = req, actionQuery = PhpEndpointContract.ACTION_ARCHIVE, idQuery = id)
+            }
+        }
+        val archiveError = when (archiveRes) {
+            is NetworkResult.Success -> {
+                if (archiveRes.data.isOperationSuccess()) {
+                    return NetworkResult.Success(Unit, archiveRes.data.resolvedMessage().ifBlank { archiveSuccessMsg })
+                }
+                val msg = archiveRes.data.resolvedMessage()
+                val err = NetworkResult.Error(
+                    type = NetworkErrorType.SERVER_ERROR,
+                    arabicMessage = msg.ifBlank { deleteFailMsg },
+                    phpEndpoint = endpoint
+                )
+                if (!isUnsupportedActionMessage(msg)) return err
+                err
+            }
+            is NetworkResult.Error -> {
+                if (isFatalSessionOrNetworkError(archiveRes)) return archiveRes
+                if (!isUnsupportedActionMessage("${archiveRes.arabicMessage} ${archiveRes.technicalDetail}")) {
+                    return archiveRes
+                }
+                archiveRes
+            }
+            NetworkResult.Loading -> return NetworkResult.Loading
+        }
 
         val deleteRes = networkFactory.safeApiCall(endpoint) {
             val req = GenericActionRequestDto(action = PhpEndpointContract.ACTION_DELETE, id = id)
@@ -842,6 +754,14 @@ class ServicesRepository(
                 deleteRes
             }
             NetworkResult.Loading -> return NetworkResult.Loading
+        }
+
+        if (!allowCancelFallback) {
+            return if (!isUnsupportedActionMessage("${deleteError.arabicMessage} ${deleteError.technicalDetail}")) {
+                deleteError
+            } else {
+                archiveError
+            }
         }
 
         val cancelRes = networkFactory.safeApiCall(endpoint) {
@@ -1070,22 +990,102 @@ class ServicesRepository(
                     )
                 } else {
                     val dto = resp.data
-                    val saved = SavedSolarDesign(
-                        id = dto?.id ?: 0L,
-                        title = dto?.designName?.takeIf { it.isNotBlank() } ?: dto?.title?.takeIf { it.isNotBlank() } ?: cleanTitle,
-                        totalLoadWatts = dto?.totalLoadWatts ?: design.totalLoadWatts,
-                        dailyKwh = dto?.dailyConsumptionKwh ?: dto?.dailyKwh ?: design.dailyConsumptionKwh,
-                        systemKwp = dto?.recommendedKw ?: dto?.systemKwp ?: design.recommendedSystemKwp,
-                        panelCount = dto?.panelsCount ?: dto?.panelCount ?: design.panelCount,
-                        panelWatts = dto?.panelWatts ?: design.panelWattage,
-                        batteryCapacityWh = dto?.batteryCapacityWh ?: design.requiredBatteryCapacityWh,
-                        batteryCount = dto?.batteriesCount ?: dto?.batteryCount ?: design.batteryCount,
-                        inverterWatts = dto?.inverterWatts ?: dto?.inverterSizeKw?.let { (it * 1000.0).roundToInt() } ?: design.recommendedInverterWatts,
-                        estimatedCostYer = dto?.estimatedCost ?: design.estimatedTotalCostYer,
-                        assumptionsNote = dto?.notes?.takeIf { it.isNotBlank() } ?: dto?.assumptionsNote ?: note,
-                        createdAt = dto?.createdAt.orEmpty()
-                    )
+                    val saved = dto?.toSavedDomain(fallbackTitle = cleanTitle, fallbackDesign = design, fallbackAppliances = appliances, fallbackNote = note)
+                        ?: SavedSolarDesign(
+                            id = 0L,
+                            title = cleanTitle,
+                            totalLoadWatts = design.totalLoadWatts,
+                            dailyKwh = design.dailyConsumptionKwh,
+                            systemKwp = design.recommendedSystemKwp,
+                            panelCount = design.panelCount,
+                            panelWatts = design.panelWattage,
+                            batteryCapacityWh = design.requiredBatteryCapacityWh,
+                            batteryCount = design.batteryCount,
+                            inverterWatts = design.recommendedInverterWatts,
+                            estimatedCostYer = design.estimatedTotalCostYer,
+                            assumptionsNote = note,
+                            createdAt = "",
+                            appliances = appliances
+                        )
                     NetworkResult.Success(saved, resp.resolvedMessage().ifBlank { "تم حفظ تصميم المنظومة الشمسية بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun updateSolarDesign(
+        designId: Long,
+        title: String,
+        design: SolarDesignResult,
+        appliances: List<ApplianceLoad> = emptyList()
+    ): NetworkResult<SavedSolarDesign> {
+        val cleanTitle = title.trim().ifBlank { "تصميم منظومة شمسية" }
+        val note = SolarSystemCalculator.buildAssumptionsSummary(design.assumptions)
+        val inverterKw = ((design.recommendedInverterWatts / 1000.0) * 100.0).roundToInt() / 100.0
+        val applianceDtos = appliances.map {
+            SolarDesignApplianceDto(
+                name = it.name,
+                watts = it.powerWatts,
+                quantity = it.quantity,
+                hours = it.dailyHours
+            )
+        }
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_SOLAR_DESIGNS) {
+            api.updateSolarDesign(
+                UpdateSolarDesignRequestDto(
+                    id = designId,
+                    designName = cleanTitle,
+                    totalLoadWatts = design.totalLoadWatts,
+                    dailyConsumptionKwh = design.dailyConsumptionKwh,
+                    recommendedKw = design.recommendedSystemKwp,
+                    panelsCount = design.panelCount,
+                    panelWatts = design.panelWattage,
+                    batteryCapacityWh = design.requiredBatteryCapacityWh,
+                    batteriesCount = design.batteryCount,
+                    inverterSizeKw = inverterKw,
+                    inverterWatts = design.recommendedInverterWatts,
+                    estimatedCost = design.estimatedTotalCostYer,
+                    appliances = applianceDtos,
+                    notes = note
+                )
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تعديل التصميم المحفوظ في الخادم." },
+                        phpEndpoint = PhpEndpointContract.FILE_SOLAR_DESIGNS
+                    )
+                } else {
+                    val dto = resp.data
+                    val updated = dto?.toSavedDomain(
+                        fallbackId = designId,
+                        fallbackTitle = cleanTitle,
+                        fallbackDesign = design,
+                        fallbackAppliances = appliances,
+                        fallbackNote = note
+                    ) ?: SavedSolarDesign(
+                        id = designId,
+                        title = cleanTitle,
+                        totalLoadWatts = design.totalLoadWatts,
+                        dailyKwh = design.dailyConsumptionKwh,
+                        systemKwp = design.recommendedSystemKwp,
+                        panelCount = design.panelCount,
+                        panelWatts = design.panelWattage,
+                        batteryCapacityWh = design.requiredBatteryCapacityWh,
+                        batteryCount = design.batteryCount,
+                        inverterWatts = design.recommendedInverterWatts,
+                        estimatedCostYer = design.estimatedTotalCostYer,
+                        assumptionsNote = note,
+                        createdAt = "",
+                        appliances = appliances
+                    )
+                    NetworkResult.Success(updated, resp.resolvedMessage().ifBlank { "تم تحديث التصميم المحفوظ بنجاح." })
                 }
             }
             is NetworkResult.Error -> result
@@ -1108,21 +1108,7 @@ class ServicesRepository(
                     )
                 } else {
                     val list = (resp.data?.designs ?: resp.data?.solarDesigns ?: resp.data?.items.orEmpty()).map { dto ->
-                        SavedSolarDesign(
-                            id = dto.id,
-                            title = dto.designName?.takeIf { it.isNotBlank() } ?: dto.title?.takeIf { it.isNotBlank() } ?: "تصميم #${dto.id}",
-                            totalLoadWatts = dto.totalLoadWatts ?: 0.0,
-                            dailyKwh = dto.dailyConsumptionKwh ?: dto.dailyKwh ?: 0.0,
-                            systemKwp = dto.recommendedKw ?: dto.systemKwp ?: 0.0,
-                            panelCount = dto.panelsCount ?: dto.panelCount ?: 0,
-                            panelWatts = dto.panelWatts ?: 550,
-                            batteryCapacityWh = dto.batteryCapacityWh ?: 0.0,
-                            batteryCount = dto.batteriesCount ?: dto.batteryCount ?: 0,
-                            inverterWatts = dto.inverterWatts ?: dto.inverterSizeKw?.let { (it * 1000.0).roundToInt() } ?: 0,
-                            estimatedCostYer = dto.estimatedCost ?: 0.0,
-                            assumptionsNote = dto.notes?.takeIf { it.isNotBlank() } ?: dto.assumptionsNote.orEmpty(),
-                            createdAt = dto.createdAt.orEmpty()
-                        )
+                        dto.toSavedDomain(fallbackTitle = "تصميم #${dto.id}")
                     }
                     NetworkResult.Success(list)
                 }
@@ -1130,6 +1116,42 @@ class ServicesRepository(
             is NetworkResult.Error -> result
             NetworkResult.Loading -> NetworkResult.Loading
         }
+    }
+
+    private fun com.smartsolar.app.data.remote.SolarDesignDto.toSavedDomain(
+        fallbackId: Long = 0L,
+        fallbackTitle: String = "تصميم #${this.id}",
+        fallbackDesign: SolarDesignResult? = null,
+        fallbackAppliances: List<ApplianceLoad> = emptyList(),
+        fallbackNote: String = ""
+    ): SavedSolarDesign {
+        val resolvedId = id.takeIf { it > 0L } ?: fallbackId
+        val mappedAppliances = appliances.orEmpty().mapIndexed { idx, app ->
+            ApplianceLoad(
+                id = "saved_${resolvedId}_$idx",
+                name = app.name,
+                powerWatts = app.watts,
+                quantity = app.quantity,
+                dailyHours = app.hours
+            )
+        }.ifEmpty { fallbackAppliances }
+        return SavedSolarDesign(
+            id = resolvedId,
+            title = designName?.takeIf { it.isNotBlank() } ?: title?.takeIf { it.isNotBlank() } ?: fallbackTitle,
+            totalLoadWatts = totalLoadWatts ?: fallbackDesign?.totalLoadWatts ?: 0.0,
+            dailyKwh = dailyConsumptionKwh ?: dailyKwh ?: fallbackDesign?.dailyConsumptionKwh ?: 0.0,
+            systemKwp = recommendedKw ?: systemKwp ?: fallbackDesign?.recommendedSystemKwp ?: 0.0,
+            panelCount = panelsCount ?: panelCount ?: fallbackDesign?.panelCount ?: 0,
+            panelWatts = panelWatts ?: fallbackDesign?.panelWattage ?: 550,
+            batteryCapacityWh = batteryCapacityWh ?: fallbackDesign?.requiredBatteryCapacityWh ?: 0.0,
+            batteryCount = batteriesCount ?: batteryCount ?: fallbackDesign?.batteryCount ?: 0,
+            inverterWatts = inverterWatts ?: inverterSizeKw?.let { (it * 1000.0).roundToInt() }
+                ?: fallbackDesign?.recommendedInverterWatts ?: 0,
+            estimatedCostYer = estimatedCost ?: fallbackDesign?.estimatedTotalCostYer ?: 0.0,
+            assumptionsNote = notes?.takeIf { it.isNotBlank() } ?: assumptionsNote?.takeIf { it.isNotBlank() } ?: fallbackNote,
+            createdAt = createdAt.orEmpty(),
+            appliances = mappedAppliances
+        )
     }
 
     suspend fun deleteSolarDesign(designId: Long): NetworkResult<Unit> {
@@ -1279,6 +1301,62 @@ class ServicesRepository(
                     )
                 } else {
                     NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم تحديد جميع الإشعارات كمقروءة." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteNotification(notificationId: Long): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_NOTIFICATIONS) {
+            api.deleteNotification(
+                request = GenericActionRequestDto(
+                    action = PhpEndpointContract.ACTION_DELETE,
+                    id = notificationId
+                ),
+                actionQuery = PhpEndpointContract.ACTION_DELETE,
+                idQuery = notificationId
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف الإشعار من الخادم." },
+                        phpEndpoint = PhpEndpointContract.FILE_NOTIFICATIONS
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف الإشعار بنجاح." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun deleteAllNotifications(): NetworkResult<Unit> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_NOTIFICATIONS) {
+            api.deleteNotification(
+                request = GenericActionRequestDto(
+                    action = PhpEndpointContract.ACTION_DELETE_ALL,
+                    id = null
+                ),
+                actionQuery = PhpEndpointContract.ACTION_DELETE_ALL,
+                idQuery = null
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                if (!result.data.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = result.data.resolvedMessage().ifBlank { "تعذر حذف جميع الإشعارات من الخادم." },
+                        phpEndpoint = PhpEndpointContract.FILE_NOTIFICATIONS
+                    )
+                } else {
+                    NetworkResult.Success(Unit, result.data.resolvedMessage().ifBlank { "تم حذف جميع الإشعارات بنجاح." })
                 }
             }
             is NetworkResult.Error -> result

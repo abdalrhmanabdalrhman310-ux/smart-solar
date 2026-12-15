@@ -334,7 +334,8 @@ fun SmartSolarRoot(container: AppContainer) {
                         product = product,
                         clientViewModel = clientViewModel,
                         onBackClick = { navController.popBackStack() },
-                        onOpenCart = { navController.navigate(Routes.CLIENT_CART) }
+                        onOpenCart = { navController.navigate(Routes.CLIENT_CART) },
+                        session = rootState.session
                     )
                 }
 

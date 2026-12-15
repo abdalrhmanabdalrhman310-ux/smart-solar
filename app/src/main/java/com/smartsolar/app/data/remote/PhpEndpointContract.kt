@@ -21,6 +21,7 @@ object PhpEndpointContract {
     const val FILE_INSTALLATIONS = "installations.php"
     const val FILE_MAINTENANCE = "maintenance.php"
     const val FILE_RATINGS = "ratings.php"
+    const val FILE_PRODUCT_RATINGS = "product_ratings.php"
     const val FILE_NOTIFICATIONS = "notifications.php"
 
     // Official confirmed actions for auth.php
@@ -38,7 +39,9 @@ object PhpEndpointContract {
     const val ACTION_COMPLETE_TASK = "complete"
     const val ACTION_UPDATE = "update"
     const val ACTION_DETAIL = "detail"
+    const val ACTION_ARCHIVE = "archive"
     const val ACTION_DELETE = "delete"
+    const val ACTION_DELETE_ALL = "delete_all"
     const val ACTION_CANCEL = "cancel"
     const val ACTION_REQUEST_CANCEL = "request_cancel"
     const val ACTION_MARK_ALL_READ = "mark_all_read"
@@ -77,7 +80,7 @@ object PhpEndpointContract {
             supportedMethods = "GET / POST (JSON / Multipart)",
             purposeArabic = "عرض المنتجات وتفاصيلها، البحث عبر q، جلب منتجات البائع عبر mine=1، إضافة/تعديل/حذف منتجات البائع",
             actionsSummary = "GET: ?category=&q=&mine=1 | POST: create / update / delete",
-            fieldsSummary = "البحث والتصفية: category, q, mine=1 | الاستجابة: seller_id, seller_name, store_name | للمنتج: id, name, description, category, price, stock, image",
+            fieldsSummary = "البحث والتصفية: category, q, mine=1 | الاستجابة: seller_id, seller_name, store_name | للمنتج: id, name, description, category, price, stock, image, rating_avg, rating_count",
             authRequirement = "العرض: متاح للجميع | mine=1 والتعديل والحذف: يتطلب حساب بائع مفعل",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"products\": [...]}}",
             expectedErrors = "400، 401، 403، 404",
@@ -88,53 +91,53 @@ object PhpEndpointContract {
             phpFile = FILE_ORDERS,
             mysqlTables = "orders, order_items, products",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "إنشاء طلب شراء من السلة، التحقق من المخزون، متابعة المراحل من العميل وتحديث الحالة من البائع، وطلب إلغاء بمراجعة المدير",
-            actionsSummary = "GET: جلب الطلبات | POST: create / update / update_status / request_cancel",
+            purposeArabic = "إنشاء طلب شراء من السلة، التحقق من المخزون، متابعة المراحل من العميل، تعديل أو طلب إلغاء، وأرشفة الطلبات المكتملة/الملغاة من سجل العميل",
+            actionsSummary = "GET: جلب الطلبات | POST: create / update / update_status / request_cancel / archive / delete",
             fieldsSummary = "shipping_address, phone, notes, items[{product_id, quantity}], cancellation_reason | الاستجابة: user_id, customer_name, customer_phone, seller_total, status_history[], cancellation_status, cancellation_admin_note",
             authRequirement = "يتطلب تسجيل دخول (عميل للشراء والمتابعة وطلب الإلغاء، أو بائع لطلبات متجره)",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"orders\": [...], \"total_sales\": ...}}",
             expectedErrors = "400 (نقص مخزون أو حقول)، 401، 403",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "يدعم التطبيق متابعة 5 مراحل شراء وحقول status_history وطلب الإلغاء عبر action=request_cancel بموافقة المدير."
+            requiresPhpConfirmationNote = "يُرسل التطبيق action=archive (ثم delete عند عدم دعم archive) فقط للطلبات المكتملة أو الملغاة لإخفائها عن العميل دون مسح السجل الإداري."
         ),
         EndpointSpec(
             phpFile = FILE_INSTALLATIONS,
             mysqlTables = "installations",
             supportedMethods = "GET / POST (JSON / Multipart)",
-            purposeArabic = "إرسال وتعديل وطلب إلغاء طلبات التركيب، التعيين التلقائي العادل أو اختيار مهندس، متابعة 6 مراحل بالوقت والتاريخ، وقبول/تحديث المهمة للمهندس",
-            actionsSummary = "GET: list / detail | POST: create / update / request_cancel / accept_task / update_status",
+            purposeArabic = "إرسال وتعديل وطلب إلغاء وأرشفة طلبات التركيب، التعيين التلقائي العادل أو اختيار مهندس، متابعة 6 مراحل بالوقت والتاريخ، وقبول/تحديث المهمة للمهندس",
+            actionsSummary = "GET: list / detail | POST: create / update / request_cancel / archive / delete / accept_task / update_status",
             fieldsSummary = "system_capacity, roof_type, address, phone, preferred_date, notes, preferred_engineer_id, auto_assign, assignment_mode, cancellation_reason | الاستجابة: assignment_status, status_history[], cancellation_status, engineer_notes",
             authRequirement = "يتطلب تسجيل دخول (عميل أو مهندس معتمد)",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"installations\": [...]}}",
             expectedErrors = "400، 401، 403",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "يدعم التعيين التلقائي (auto_assign) عند عدم اختيار مهندس وحالة awaiting_assignment ومتابعة 6 مراحل وطلب الإلغاء."
+            requiresPhpConfirmationNote = "يدعم التعيين التلقائي والتعديل المباشر وطلب الإلغاء وأرشفة الطلبات المنتهية فقط."
         ),
         EndpointSpec(
             phpFile = FILE_MAINTENANCE,
             mysqlTables = "maintenance",
             supportedMethods = "GET / POST (JSON / Multipart)",
-            purposeArabic = "إرسال وتعديل وطلب إلغاء طلبات الصيانة، التعيين التلقائي العادل أو اختيار مهندس، متابعة 6 مراحل، وقبول وحل المهمة (resolved)",
-            actionsSummary = "GET: list / detail | POST: create / update / request_cancel / accept_task / update_status",
-            fieldsSummary = "issue_title, issue_description, address, phone, priority, preferred_engineer_id, auto_assign, assignment_mode, cancellation_reason | الاستجابة: assignment_status, status_history[], cancellation_status, engineer_notes",
+            purposeArabic = "إرسال وتعديل وطلب إلغاء وأرشفة طلبات الصيانة، التعيين التلقائي العادل أو اختيار مهندس، متابعة 6 مراحل، وقبول وحل المهمة (resolved)",
+            actionsSummary = "GET: list / detail | POST: create / update / request_cancel / archive / delete / accept_task / update_status",
+            fieldsSummary = "issue_title, issue_description, address, phone, preferred_date, priority, preferred_engineer_id, auto_assign, assignment_mode, cancellation_reason | الاستجابة: assignment_status, status_history[], cancellation_status, engineer_notes",
             authRequirement = "يتطلب تسجيل دخول (عميل أو مهندس معتمد)",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"maintenance\": [...]}}",
             expectedErrors = "400، 401، 403",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "يدعم التعيين التلقائي (auto_assign) وطلب الإلغاء بموافقة المدير ومتابعة المراحل والتعديل المسبق للبيانات."
+            requiresPhpConfirmationNote = "يدعم التعيين التلقائي وطلب الإلغاء بموافقة المدير والتعديل المباشر وأرشفة الطلبات المنتهية فقط."
         ),
         EndpointSpec(
             phpFile = FILE_SOLAR_DESIGNS,
             mysqlTables = "solar_designs",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "حفظ تصاميم المنظومة الشمسية من الحاسبة واسترجاع التصاميم المحفوظة وعرض تفاصيلها",
-            actionsSummary = "GET: list | POST: save",
-            fieldsSummary = "design_name, daily_consumption_kwh, recommended_kw, panels_count, batteries_count, inverter_size_kw, estimated_cost, appliances, notes, created_at",
-            authRequirement = "يتطلب تسجيل دخول لحفظ واسترجاع التصاميم من الخادم",
+            purposeArabic = "حفظ وتعديل وحذف واسترجاع تصاميم المنظومة الشمسية مع قائمة الأجهزة المحفوظة",
+            actionsSummary = "GET: list | POST: save / update / delete",
+            fieldsSummary = "id, design_name, total_load_watts, daily_consumption_kwh, recommended_kw, panels_count, batteries_count, inverter_size_kw, estimated_cost, appliances[], notes, created_at",
+            authRequirement = "يتطلب تسجيل دخول لحفظ واسترجاع وتعديل التصاميم من الخادم",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"designs\": [...]}}",
             expectedErrors = "400، 401",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "تمت مطابقة design_name و inverter_size_kw و panels_count و batteries_count و estimated_cost في الحفظ والقراءة."
+            requiresPhpConfirmationNote = "يتطلب دعم action=update وحقل appliances في solar_designs.php لإعادة فتح وتعديل التصميم بدقة."
         ),
         EndpointSpec(
             phpFile = FILE_ENGINEERS,
@@ -163,17 +166,30 @@ object PhpEndpointContract {
             requiresPhpConfirmationNote = "ratings.php مخصص لإرسال التقييمات (POST فقط) وتُجلب المراجعات من حقل ratings في engineers.php."
         ),
         EndpointSpec(
+            phpFile = FILE_PRODUCT_RATINGS,
+            mysqlTables = "product_ratings, products, orders, order_items",
+            supportedMethods = "GET / POST (JSON)",
+            purposeArabic = "جلب تقييمات ومراجعات المنتج وإرسال تقييم من عميل اشترى المنتج واكتمل تسليم طلبه",
+            actionsSummary = "GET: ?product_id= | POST: create",
+            fieldsSummary = "product_id, order_id, stars (1..5), comment | الاستجابة: ratings[], rating_avg, rating_count",
+            authRequirement = "العرض: متاح للجميع | التقييم: يتطلب عميل مسجل اشترى المنتج بحالة delivered",
+            expectedResponse = "{\"ok\": true, \"data\": {\"ratings\": [...], \"rating_avg\": 4.8, \"rating_count\": 5}}",
+            expectedErrors = "400، 401، 403 (غير مشتري/غير مكتمل)، 409 (تقييم مكرر)",
+            isConfirmedBySpec = false,
+            requiresPhpConfirmationNote = "نقطة API جديدة يجب إضافتها في solar-admin/api/product_ratings.php مع جدول product_ratings."
+        ),
+        EndpointSpec(
             phpFile = FILE_NOTIFICATIONS,
             mysqlTables = "notifications",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "جلب إشعارات المستخدم (تعيين مهندس، قبول، تنفيذ، إكمال، طلب إلغاء، قرار المدير، حالات الشراء) وتعليمها كمقروءة",
-            actionsSummary = "GET: list | POST: mark_read / mark_all_read",
+            purposeArabic = "جلب إشعارات المستخدم وتعليمها كمقروءة وحذف إشعار محدد أو حذف جميع الإشعارات",
+            actionsSummary = "GET: list | POST: mark_read / mark_all_read / delete / delete_all",
             fieldsSummary = "id, title, message, type, event_type, reference_type, reference_id, is_read, created_at",
             authRequirement = "يتطلب تسجيل دخول",
             expectedResponse = "{\"ok\": true, \"data\": [...] أو {\"notifications\": [...]}}",
-            expectedErrors = "401",
+            expectedErrors = "401، 400 (إجراء غير مدعوم في الخادم)",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "يدعم التطبيق استجابة القائمة المباشرة في data مع حقول event_type و reference_type و reference_id الاختيارية."
+            requiresPhpConfirmationNote = "يتطلب دعم action=delete و action=delete_all في notifications.php لإكمال حذف الإشعارات."
         ),
         EndpointSpec(
             phpFile = FILE_SETTINGS,

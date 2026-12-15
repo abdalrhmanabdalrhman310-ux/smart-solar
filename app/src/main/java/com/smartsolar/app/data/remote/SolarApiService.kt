@@ -202,6 +202,13 @@ interface SolarApiService {
     ): ApiBaseResponse<SolarDesignDto>
 
     @POST(PhpEndpointContract.FILE_SOLAR_DESIGNS)
+    suspend fun updateSolarDesign(
+        @Body request: UpdateSolarDesignRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_UPDATE,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<SolarDesignDto>
+
+    @POST(PhpEndpointContract.FILE_SOLAR_DESIGNS)
     suspend fun deleteSolarDesign(
         @Body request: GenericActionRequestDto,
         @Query("action") actionQuery: String = "delete",
@@ -337,7 +344,9 @@ interface SolarApiService {
         @Part("engineer_id") engineerId: RequestBody?,
         @Part("auto_assign") autoAssign: RequestBody,
         @Part("assignment_mode") assignmentMode: RequestBody,
-        @Part image: MultipartBody.Part?
+        @Part image: MultipartBody.Part?,
+        @Part("preferred_date") preferredDate: RequestBody? = null,
+        @Part("requested_date") requestedDate: RequestBody? = null
     ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
@@ -361,7 +370,9 @@ interface SolarApiService {
         @Part("engineer_id") engineerId: RequestBody?,
         @Part("auto_assign") autoAssign: RequestBody,
         @Part("assignment_mode") assignmentMode: RequestBody,
-        @Part image: MultipartBody.Part?
+        @Part image: MultipartBody.Part?,
+        @Part("preferred_date") preferredDate: RequestBody? = null,
+        @Part("requested_date") requestedDate: RequestBody? = null
     ): ApiBaseResponse<ServiceTaskDto>
 
     @POST(PhpEndpointContract.FILE_MAINTENANCE)
@@ -391,6 +402,18 @@ interface SolarApiService {
         @Query("action") actionQuery: String = "create"
     ): ApiBaseResponse<EngineerRatingDto>
 
+    // 9b. product_ratings.php
+    @GET(PhpEndpointContract.FILE_PRODUCT_RATINGS)
+    suspend fun getProductRatings(
+        @Query("product_id") productId: Long
+    ): ApiBaseResponse<ProductRatingsPayloadDto>
+
+    @POST(PhpEndpointContract.FILE_PRODUCT_RATINGS)
+    suspend fun submitProductRating(
+        @Body request: SubmitProductRatingRequestDto,
+        @Query("action") actionQuery: String = "create"
+    ): ApiBaseResponse<ProductRatingDto>
+
     // 10. notifications.php
     @GET(PhpEndpointContract.FILE_NOTIFICATIONS)
     suspend fun getNotifications(): ApiBaseResponse<NotificationsPayloadDto>
@@ -399,5 +422,12 @@ interface SolarApiService {
     suspend fun markNotificationRead(
         @Body request: MarkNotificationReadRequestDto,
         @Query("action") actionQuery: String = request.action
+    ): ApiBaseResponse<Any>
+
+    @POST(PhpEndpointContract.FILE_NOTIFICATIONS)
+    suspend fun deleteNotification(
+        @Body request: GenericActionRequestDto,
+        @Query("action") actionQuery: String = request.action,
+        @Query("id") idQuery: Long? = request.id
     ): ApiBaseResponse<Any>
 }

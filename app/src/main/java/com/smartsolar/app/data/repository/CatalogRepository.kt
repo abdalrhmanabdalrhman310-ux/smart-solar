@@ -13,7 +13,9 @@ import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.remote.OrderDto
 import com.smartsolar.app.data.remote.PhpEndpointContract
 import com.smartsolar.app.data.remote.ProductDto
+import com.smartsolar.app.data.remote.ProductRatingDto
 import com.smartsolar.app.data.remote.StatusHistoryEntryDto
+import com.smartsolar.app.data.remote.SubmitProductRatingRequestDto
 import com.smartsolar.app.data.remote.UpdateOrderRequestDto
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.CartItem
@@ -22,6 +24,8 @@ import com.smartsolar.app.domain.model.OrderItem
 import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
+import com.smartsolar.app.domain.model.ProductRating
+import com.smartsolar.app.domain.model.ProductRatingsSummary
 import com.smartsolar.app.domain.model.StatusHistoryEntry
 import com.smartsolar.app.domain.model.VendorDashboardStats
 import okhttp3.MultipartBody
@@ -397,7 +401,44 @@ class CatalogRepository(
         }
     }
 
-    suspend fun deleteOrder(orderId: Long): NetworkResult<Unit> {
+    suspend fun deleteOrder(
+        orderId: Long,
+        allowCancelFallback: Boolean = false
+    ): NetworkResult<Unit> {
+        val archiveRes = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.deleteOrder(
+                request = GenericActionRequestDto(action = PhpEndpointContract.ACTION_ARCHIVE, id = orderId),
+                actionQuery = PhpEndpointContract.ACTION_ARCHIVE,
+                idQuery = orderId
+            )
+        }
+        val archiveError = when (archiveRes) {
+            is NetworkResult.Success -> {
+                if (archiveRes.data.isOperationSuccess()) {
+                    return NetworkResult.Success(
+                        Unit,
+                        archiveRes.data.resolvedMessage().ifBlank { "تم حذف الطلب من سجلك بنجاح." }
+                    )
+                }
+                val msg = archiveRes.data.resolvedMessage()
+                val err = NetworkResult.Error(
+                    type = NetworkErrorType.SERVER_ERROR,
+                    arabicMessage = msg.ifBlank { "تعذر حذف الطلب." },
+                    phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                )
+                if (!isUnsupportedActionText(msg)) return err
+                err
+            }
+            is NetworkResult.Error -> {
+                if (isFatalSessionOrNetworkError(archiveRes)) return archiveRes
+                if (!isUnsupportedActionText("${archiveRes.arabicMessage} ${archiveRes.technicalDetail}")) {
+                    return archiveRes
+                }
+                archiveRes
+            }
+            NetworkResult.Loading -> return NetworkResult.Loading
+        }
+
         val deleteError = when (
             val deleteRes = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
                 api.deleteOrder(
@@ -409,7 +450,10 @@ class CatalogRepository(
         ) {
             is NetworkResult.Success -> {
                 if (deleteRes.data.isOperationSuccess()) {
-                    return NetworkResult.Success(Unit, deleteRes.data.resolvedMessage().ifBlank { "تم حذف الطلب بنجاح." })
+                    return NetworkResult.Success(
+                        Unit,
+                        deleteRes.data.resolvedMessage().ifBlank { "تم حذف الطلب بنجاح." }
+                    )
                 }
                 NetworkResult.Error(
                     type = NetworkErrorType.SERVER_ERROR,
@@ -422,6 +466,14 @@ class CatalogRepository(
                 deleteRes
             }
             NetworkResult.Loading -> return NetworkResult.Loading
+        }
+
+        if (!allowCancelFallback) {
+            return if (!isUnsupportedActionText("${deleteError.arabicMessage} ${deleteError.technicalDetail}")) {
+                deleteError
+            } else {
+                archiveError
+            }
         }
 
         val cancelRes = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
@@ -596,6 +648,100 @@ class CatalogRepository(
         }
     }
 
+    suspend fun fetchProductRatings(productId: Long): NetworkResult<ProductRatingsSummary> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_PRODUCT_RATINGS) {
+            api.getProductRatings(productId = productId)
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_PRODUCT_RATINGS
+                    )
+                } else if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تحميل تقييمات المنتج." },
+                        phpEndpoint = PhpEndpointContract.FILE_PRODUCT_RATINGS
+                    )
+                } else {
+                    val payload = resp.data
+                    val rawList = payload?.ratings
+                        ?: payload?.productRatings
+                        ?: payload?.reviews
+                        ?: payload?.items
+                        ?: emptyList()
+                    val mapped = rawList.map { it.toDomain(defaultProductId = productId) }
+                    val computedAvg = if (mapped.isNotEmpty()) mapped.map { it.stars }.average() else 0.0
+                    val avg = payload?.ratingAvg ?: payload?.averageRating ?: computedAvg
+                    val count = payload?.ratingCount ?: payload?.ratingsCount ?: mapped.size
+                    NetworkResult.Success(
+                        ProductRatingsSummary(
+                            ratings = mapped,
+                            averageRating = avg,
+                            ratingsCount = count
+                        )
+                    )
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun submitProductRating(
+        productId: Long,
+        orderId: Long,
+        stars: Int,
+        comment: String
+    ): NetworkResult<ProductRating> {
+        val cleanComment = comment.trim()
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_PRODUCT_RATINGS) {
+            api.submitProductRating(
+                SubmitProductRatingRequestDto(
+                    productId = productId,
+                    orderId = orderId,
+                    stars = stars.coerceIn(1, 5),
+                    comment = cleanComment
+                )
+            )
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_PRODUCT_RATINGS
+                    )
+                } else if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر إرسال تقييم المنتج." },
+                        phpEndpoint = PhpEndpointContract.FILE_PRODUCT_RATINGS
+                    )
+                } else {
+                    val mapped = resp.data?.toDomain(defaultProductId = productId) ?: ProductRating(
+                        productId = productId,
+                        orderId = orderId,
+                        stars = stars.coerceIn(1, 5),
+                        comment = cleanComment
+                    )
+                    NetworkResult.Success(
+                        mapped,
+                        resp.resolvedMessage().ifBlank { "شكراً لك! تم حفظ تقييمك للمنتج بنجاح." }
+                    )
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
     fun computeVendorStats(
         products: List<Product>,
         orders: List<Order>,
@@ -609,8 +755,29 @@ class CatalogRepository(
         )
     }
 
+    private fun ProductRatingDto.toDomain(defaultProductId: Long = 0L): ProductRating {
+        val resolvedComment = comment?.takeIf { it.isNotBlank() } ?: review.orEmpty()
+        val resolvedName = clientName?.takeIf { it.isNotBlank() }
+            ?: customerName?.takeIf { it.isNotBlank() }
+            ?: userName?.takeIf { it.isNotBlank() }
+            ?: "عميل"
+        val resolvedStars = (rating ?: stars).coerceIn(1, 5)
+        return ProductRating(
+            id = id,
+            productId = productId.takeIf { it > 0L } ?: defaultProductId,
+            orderId = orderId ?: 0L,
+            clientId = clientId ?: userId ?: 0L,
+            clientName = resolvedName,
+            stars = resolvedStars,
+            comment = resolvedComment,
+            createdAt = createdAt.orEmpty()
+        )
+    }
+
     private suspend fun ProductDto.toDomain(): Product {
         val cat = ProductCategory.fromApi(category)
+        val mappedRatings = ratings.orEmpty().map { it.toDomain(defaultProductId = id) }
+        val computedAvg = if (mappedRatings.isNotEmpty()) mappedRatings.map { it.stars }.average() else 0.0
         return Product(
             id = id,
             vendorId = vendorId ?: sellerId ?: 0L,
@@ -624,7 +791,10 @@ class CatalogRepository(
             stock = stock ?: quantity ?: 0,
             imageUrl = networkFactory.resolveAssetUrl(imageUrl ?: image),
             isFeatured = isFeatured ?: false,
-            createdAt = createdAt.orEmpty()
+            createdAt = createdAt.orEmpty(),
+            averageRating = ratingAvg ?: averageRating ?: rating ?: computedAvg,
+            ratingsCount = ratingCount ?: ratingsCount ?: mappedRatings.size,
+            ratings = mappedRatings
         )
     }
 

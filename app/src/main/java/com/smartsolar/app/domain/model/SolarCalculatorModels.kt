@@ -61,5 +61,6 @@ data class SavedSolarDesign(
     val inverterWatts: Int,
     val estimatedCostYer: Double = 0.0,
     val assumptionsNote: String,
-    val createdAt: String = ""
+    val createdAt: String = "",
+    val appliances: List<ApplianceLoad> = emptyList()
 )

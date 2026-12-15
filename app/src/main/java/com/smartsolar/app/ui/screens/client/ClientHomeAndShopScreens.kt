@@ -78,6 +78,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.Product
@@ -90,10 +91,14 @@ import com.smartsolar.app.ui.components.GuestAuthPromptCard
 import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.OrderStatusBadge
+import com.smartsolar.app.ui.components.RateProductDialog
+import com.smartsolar.app.ui.components.RatingStarsDisplay
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
+import com.smartsolar.app.ui.theme.SolarAmberAccent
+import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
@@ -508,6 +513,10 @@ private fun ProductCompactCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (product.ratingsCount > 0 || product.averageRating > 0.0) {
+                Spacer(modifier = Modifier.height(2.dp))
+                RatingStarsDisplay(rating = product.averageRating, count = product.ratingsCount)
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -613,6 +622,16 @@ fun ProductsScreen(
                         )
                     )
                 }
+                if (selectedCategory != ProductCategory.ALL || searchQuery.isNotBlank()) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { clientViewModel.resetProductFilters() },
+                            label = { Text("إعادة ضبط") },
+                            modifier = Modifier.testTag("products_reset_filters")
+                        )
+                    }
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -632,9 +651,16 @@ fun ProductsScreen(
                         catMatch && textMatch
                     }
                     if (filtered.isEmpty()) {
+                        val hasFilter = selectedCategory != ProductCategory.ALL || searchQuery.isNotBlank()
                         EmptyStateView(
                             title = "لا توجد منتجات مطابقة",
-                            subtitle = "جرّب تغيير التصنيف أو كلمة البحث."
+                            subtitle = "جرّب تغيير التصنيف أو كلمة البحث.",
+                            actionLabel = if (hasFilter) "إعادة ضبط الفلتر" else null,
+                            onActionClick = if (hasFilter) {
+                                { clientViewModel.resetProductFilters() }
+                            } else {
+                                null
+                            }
                         )
                     } else {
                         LazyColumn(
@@ -698,6 +724,10 @@ private fun ProductListCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (product.ratingsCount > 0 || product.averageRating > 0.0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    RatingStarsDisplay(rating = product.averageRating, count = product.ratingsCount)
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -738,11 +768,26 @@ fun ProductDetailsScreen(
     product: Product?,
     clientViewModel: ClientViewModel,
     onBackClick: () -> Unit,
-    onOpenCart: () -> Unit
+    onOpenCart: () -> Unit,
+    session: UserSession = UserSession()
 ) {
+    val selectedProduct by clientViewModel.selectedProduct.collectAsState()
+    val ratingsState by clientViewModel.selectedProductRatingsState.collectAsState()
+    val ratingSubmitState by clientViewModel.productRatingSubmitState.collectAsState()
+    val ordersState by clientViewModel.ordersState.collectAsState()
     val cartMessage by clientViewModel.cartMessage.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     var quantity by rememberSaveable(product?.id) { mutableIntStateOf(1) }
+    var showRateDialog by rememberSaveable(product?.id) { mutableStateOf(false) }
+
+    val activeProduct = selectedProduct?.takeIf { it.id == product?.id } ?: product
+
+    LaunchedEffect(product?.id, session.isAuthenticated) {
+        product?.id?.let { clientViewModel.loadProductRatings(it) }
+        if (session.isAuthenticated && ordersState !is NetworkResult.Success) {
+            clientViewModel.loadOrders()
+        }
+    }
 
     LaunchedEffect(cartMessage) {
         cartMessage?.let {
@@ -766,7 +811,7 @@ fun ProductDetailsScreen(
             )
         }
     ) { innerPadding ->
-        if (product == null) {
+        if (activeProduct == null) {
             EmptyStateView(
                 title = "لم يتم اختيار منتج",
                 subtitle = "عد إلى قائمة المنتجات واختر منتجاً لعرض تفاصيله.",
@@ -774,6 +819,17 @@ fun ProductDetailsScreen(
             )
             return@Scaffold
         }
+
+        val summary = (ratingsState as? NetworkResult.Success)?.data
+        val displayedAvg = summary?.averageRating ?: activeProduct.averageRating
+        val displayedCount = summary?.ratingsCount ?: activeProduct.ratingsCount
+        val reviewsList = summary?.ratings ?: activeProduct.ratings
+        val eligibleOrderId = if (session.isAuthenticated) {
+            clientViewModel.findEligibleOrderIdForProductRating(activeProduct.id, session.userId)
+        } else {
+            null
+        }
+        val hasDeliveredOrder = session.isAuthenticated && clientViewModel.hasDeliveredPurchase(activeProduct.id)
 
         Column(
             modifier = Modifier
@@ -792,8 +848,8 @@ fun ProductDetailsScreen(
                     contentPadding = PaddingValues(0.dp)
                 ) {
                     SolarNetworkImage(
-                        imageUrl = product.imageUrl,
-                        contentDescription = product.name,
+                        imageUrl = activeProduct.imageUrl,
+                        contentDescription = activeProduct.name,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(240.dp)
@@ -808,29 +864,32 @@ fun ProductDetailsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             StatusPill(
-                                label = product.category.arabicLabel,
+                                label = activeProduct.category.arabicLabel,
                                 background = SolarGreenLight,
                                 foreground = SolarGreenDark
                             )
                             StatusPill(
-                                label = if (product.isAvailable) "المتوفر: ${product.stock} قطعة" else "نفد المخزون",
-                                background = if (product.isAvailable) SolarGreenLight else SolarRedSoft,
-                                foreground = if (product.isAvailable) SolarGreenDark else SolarRedError
+                                label = if (activeProduct.isAvailable) "المتوفر: ${activeProduct.stock} قطعة" else "نفد المخزون",
+                                background = if (activeProduct.isAvailable) SolarGreenLight else SolarRedSoft,
+                                foreground = if (activeProduct.isAvailable) SolarGreenDark else SolarRedError
                             )
                         }
 
                         Text(
-                            text = product.name,
+                            text = activeProduct.name,
                             style = MaterialTheme.typography.headlineMedium,
                             color = SolarTextPrimary
                         )
-                        if (product.storeName.isNotBlank() || product.vendorName.isNotBlank()) {
+                        if (displayedCount > 0 || displayedAvg > 0.0) {
+                            RatingStarsDisplay(rating = displayedAvg, count = displayedCount)
+                        }
+                        if (activeProduct.storeName.isNotBlank() || activeProduct.vendorName.isNotBlank()) {
                             val sellerLabel = when {
-                                product.storeName.isNotBlank() && product.vendorName.isNotBlank() &&
-                                    product.storeName != product.vendorName ->
-                                    "المتجر: ${product.storeName} • البائع: ${product.vendorName}"
-                                product.storeName.isNotBlank() -> "المتجر: ${product.storeName}"
-                                else -> "البائع: ${product.vendorName}"
+                                activeProduct.storeName.isNotBlank() && activeProduct.vendorName.isNotBlank() &&
+                                    activeProduct.storeName != activeProduct.vendorName ->
+                                    "المتجر: ${activeProduct.storeName} • البائع: ${activeProduct.vendorName}"
+                                activeProduct.storeName.isNotBlank() -> "المتجر: ${activeProduct.storeName}"
+                                else -> "البائع: ${activeProduct.vendorName}"
                             }
                             Text(
                                 text = sellerLabel,
@@ -839,7 +898,7 @@ fun ProductDetailsScreen(
                             )
                         }
                         Text(
-                            text = YemenLocaleUtils.formatYer(product.price),
+                            text = YemenLocaleUtils.formatYer(activeProduct.price),
                             style = MaterialTheme.typography.headlineMedium,
                             color = SolarGreenPrimary,
                             fontWeight = FontWeight.Bold
@@ -851,12 +910,12 @@ fun ProductDetailsScreen(
                             color = SolarTextPrimary
                         )
                         Text(
-                            text = product.description.ifBlank { "لا يوجد وصف إضافي لهذا المنتج." },
+                            text = activeProduct.description.ifBlank { "لا يوجد وصف إضافي لهذا المنتج." },
                             style = MaterialTheme.typography.bodyLarge,
                             color = SolarTextSecondary
                         )
 
-                        if (product.isAvailable) {
+                        if (activeProduct.isAvailable) {
                             HorizontalDivider(color = SolarBorderLight)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -877,7 +936,7 @@ fun ProductDetailsScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp)
                                     )
                                     IconButton(
-                                        onClick = { if (quantity < product.stock) quantity++ },
+                                        onClick = { if (quantity < activeProduct.stock) quantity++ },
                                         modifier = Modifier.testTag("detail_qty_plus")
                                     ) {
                                         Icon(Icons.Default.Add, contentDescription = "زيادة الكمية")
@@ -887,8 +946,8 @@ fun ProductDetailsScreen(
                         }
 
                         Button(
-                            onClick = { clientViewModel.addToCart(product, quantity) },
-                            enabled = product.isAvailable,
+                            onClick = { clientViewModel.addToCart(activeProduct, quantity) },
+                            enabled = activeProduct.isAvailable,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
@@ -897,11 +956,160 @@ fun ProductDetailsScreen(
                         ) {
                             Icon(Icons.Default.AddShoppingCart, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (product.isAvailable) "إضافة إلى سلة المشتريات" else "غير متوفر حالياً")
+                            Text(if (activeProduct.isAvailable) "إضافة إلى سلة المشتريات" else "غير متوفر حالياً")
+                        }
+                    }
+                }
+
+                SolarCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("product_reviews_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("تقييمات وآراء المشترين", style = MaterialTheme.typography.titleMedium)
+                            if (displayedCount > 0 || displayedAvg > 0.0) {
+                                RatingStarsDisplay(rating = displayedAvg, count = displayedCount)
+                            }
+                        }
+
+                        when {
+                            !session.isAuthenticated -> {
+                                Text(
+                                    text = "سجّل الدخول لتقييم المنتج بعد استلام طلبك.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SolarTextSecondary
+                                )
+                            }
+                            eligibleOrderId != null -> {
+                                OutlinedButton(
+                                    onClick = {
+                                        clientViewModel.clearProductRatingSubmitState()
+                                        showRateDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("product_rate_button")
+                                ) {
+                                    Text("قيّم المنتج")
+                                }
+                            }
+                            hasDeliveredOrder -> {
+                                StatusPill(
+                                    label = "تم تقييم مشترياتك من هذا المنتج",
+                                    background = SolarGreenLight,
+                                    foreground = SolarGreenDark
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "يتاح تقييم المنتج للعملاء بعد تسليم طلب الشراء.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SolarTextSecondary
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = SolarBorderLight)
+
+                        when (val rState = ratingsState) {
+                            NetworkResult.Loading -> LoadingStateView("جاري تحميل التقييمات...")
+                            is NetworkResult.Error -> {
+                                if (rState.type == NetworkErrorType.ENDPOINT_UNSUPPORTED || rState.type == NetworkErrorType.HTTP_NOT_FOUND) {
+                                    Surface(
+                                        color = SolarAmberSoft,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = rState.arabicMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SolarTextPrimary,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                } else {
+                                    InlineResultBanner(rState.arabicMessage, isSuccess = false)
+                                }
+                            }
+                            else -> {
+                                if (reviewsList.isEmpty()) {
+                                    Text(
+                                        text = "لا توجد تقييمات لهذا المنتج بعد.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SolarTextSecondary
+                                    )
+                                } else {
+                                    reviewsList.forEach { review ->
+                                        Surface(
+                                            color = SolarBackground,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = review.clientName.ifBlank { "عميل" },
+                                                        style = MaterialTheme.typography.titleSmall
+                                                    )
+                                                    RatingStarsDisplay(rating = review.stars.toDouble())
+                                                }
+                                                if (review.comment.isNotBlank()) {
+                                                    Text(
+                                                        text = review.comment,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = SolarTextSecondary
+                                                    )
+                                                }
+                                                val ratedDate = YemenLocaleUtils.formatServerDateTime(review.createdAt)
+                                                if (ratedDate.isNotBlank()) {
+                                                    Text(
+                                                        text = ratedDate,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = SolarTextSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+
+        if (showRateDialog && eligibleOrderId != null) {
+            RateProductDialog(
+                productName = activeProduct.name,
+                submitState = ratingSubmitState,
+                onSubmit = { stars, comment ->
+                    clientViewModel.submitProductRating(
+                        productId = activeProduct.id,
+                        orderId = eligibleOrderId,
+                        stars = stars,
+                        comment = comment
+                    )
+                },
+                onDismiss = {
+                    clientViewModel.clearProductRatingSubmitState()
+                    showRateDialog = false
+                }
+            )
         }
     }
 }
