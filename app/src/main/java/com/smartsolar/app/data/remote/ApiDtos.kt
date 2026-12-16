@@ -300,6 +300,7 @@ data class OrderDto(
     val status: String? = null,
     @Json(name = "can_rate") val canRate: Boolean? = null,
     @Json(name = "is_rated") val isRated: Boolean? = null,
+    @Json(name = "rated_seller_ids") val ratedSellerIds: List<Long>? = null,
     @Json(name = "created_at") val createdAt: String? = null,
     @Json(name = "updated_at") val updatedAt: String? = null,
     @Json(name = "reviewed_at") val reviewedAt: String? = null,
@@ -530,7 +531,9 @@ data class UpdateTaskStatusRequestDto(
     val action: String = PhpEndpointContract.ACTION_UPDATE_STATUS,
     val id: Long,
     val status: String,
-    @Json(name = "engineer_notes") val engineerNotes: String = ""
+    @Json(name = "engineer_notes") val engineerNotes: String = "",
+    @Json(name = "cancellation_reason") val cancellationReason: String? = null,
+    val reason: String? = null
 )
 
 data class SolarDesignApplianceDto(

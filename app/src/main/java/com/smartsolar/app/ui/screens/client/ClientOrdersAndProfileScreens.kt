@@ -83,6 +83,7 @@ import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
 import com.smartsolar.app.domain.model.EngineerProfile
 import com.smartsolar.app.domain.model.Order
+import com.smartsolar.app.domain.model.OrderSellerTarget
 import com.smartsolar.app.domain.model.OrderStatus
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.ServiceType
@@ -146,6 +147,7 @@ fun ClientOrdersScreen(
     val locallyRatedProductOrderKeys by clientViewModel.locallyRatedProductOrderKeys.collectAsState()
     val sellerRatingSubmitState by clientViewModel.sellerRatingSubmitState.collectAsState()
     val locallyRatedSellerOrderIds by clientViewModel.locallyRatedSellerOrderIds.collectAsState()
+    val locallyRatedSellerOrderKeys by clientViewModel.locallyRatedSellerOrderKeys.collectAsState()
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Orders, 1 = Services
     var orderStatusFilter by rememberSaveable { mutableStateOf<OrderStatus?>(null) }
@@ -160,7 +162,7 @@ fun ClientOrdersScreen(
     var cancellingTask by remember { mutableStateOf<ServiceTask?>(null) }
     var pendingHideTask by remember { mutableStateOf<ServiceTask?>(null) }
     var ratingTargetTask by remember { mutableStateOf<ServiceTask?>(null) }
-    var ratingSellerOrder by remember { mutableStateOf<Order?>(null) }
+    var ratingSellerTarget by remember { mutableStateOf<Pair<Order, OrderSellerTarget>?>(null) }
     var ratingProductTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var ratingOrderId by rememberSaveable { mutableStateOf<Long?>(null) }
 
@@ -326,10 +328,10 @@ fun ClientOrdersScreen(
                                 contentPadding = PaddingValues(bottom = 16.dp)
                             ) {
                                 items(filteredOrders, key = { it.id }) { order ->
-                                    val alreadyRatedSeller = order.isRated || order.id in locallyRatedSellerOrderIds
                                     ClientOrderCard(
                                         order = order,
-                                        alreadyRatedSeller = alreadyRatedSeller,
+                                        locallyRatedSellerOrderKeys = locallyRatedSellerOrderKeys,
+                                        locallyRatedSellerOrderIds = locallyRatedSellerOrderIds,
                                         onInspect = { inspectedOrder = order },
                                         onEdit = {
                                             clientViewModel.clearOrderActionState()
@@ -344,9 +346,9 @@ fun ClientOrdersScreen(
                                             clientViewModel.clearOrderActionState()
                                             pendingHideOrder = order
                                         },
-                                        onRateSeller = {
+                                        onRateSeller = { target ->
                                             clientViewModel.clearSellerRatingSubmitState()
-                                            ratingSellerOrder = order
+                                            ratingSellerTarget = order to target
                                         }
                                     )
                                 }
@@ -585,6 +587,42 @@ fun ClientOrdersScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
                     )
+                    val detailSellerTargets = freshOrder.sellerTargets(
+                        locallyRatedOrderSellerKeys = locallyRatedSellerOrderKeys,
+                        locallyRatedOrderIds = locallyRatedSellerOrderIds
+                    )
+                    val detailEligible = freshOrder.status != OrderStatus.CANCELLED &&
+                        (freshOrder.canRate == true || freshOrder.status.isFinished)
+                    if (detailEligible && detailSellerTargets.isNotEmpty()) {
+                        HorizontalDivider(color = SolarBorderLight)
+                        Text("تقييم البائع:", style = MaterialTheme.typography.titleSmall)
+                        detailSellerTargets.forEach { target ->
+                            if (!target.isRated) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clientViewModel.clearSellerRatingSubmitState()
+                                        ratingSellerTarget = freshOrder to target
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("order_detail_rate_seller_${freshOrder.id}_${target.sellerId}")
+                                ) {
+                                    Icon(Icons.Default.Star, contentDescription = null, tint = SolarAmberAccent, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        if (detailSellerTargets.size > 1) "تقييم البائع: ${target.sellerName}" else "تقييم البائع",
+                                        color = SolarGreenDark
+                                    )
+                                }
+                            } else {
+                                StatusPill(
+                                    label = if (detailSellerTargets.size > 1) "تم تقييم البائع (${target.sellerName})" else "تم تقييم البائع",
+                                    background = SolarGreenLight,
+                                    foreground = SolarGreenDark
+                                )
+                            }
+                        }
+                    }
                     HorizontalDivider(color = SolarBorderLight)
                     Text("مراحل متابعة الطلب", style = MaterialTheme.typography.titleSmall)
                     TrackingTimelineView(
@@ -751,16 +789,22 @@ fun ClientOrdersScreen(
         )
     }
 
-    ratingSellerOrder?.let { order ->
+    ratingSellerTarget?.let { (order, target) ->
         RateSellerDialog(
-            sellerName = order.effectiveSellerName,
+            sellerName = target.sellerName,
             submitState = sellerRatingSubmitState,
             onSubmit = { stars, comment ->
-                clientViewModel.submitSellerRating(order, stars, comment)
+                clientViewModel.submitSellerRating(
+                    order = order,
+                    sellerId = target.sellerId,
+                    sellerName = target.sellerName,
+                    stars = stars,
+                    comment = comment
+                )
             },
             onDismiss = {
                 clientViewModel.clearSellerRatingSubmitState()
-                ratingSellerOrder = null
+                ratingSellerTarget = null
             }
         )
     }
@@ -791,17 +835,23 @@ fun ClientOrdersScreen(
 @Composable
 private fun ClientOrderCard(
     order: Order,
-    alreadyRatedSeller: Boolean,
+    locallyRatedSellerOrderKeys: Set<String>,
+    locallyRatedSellerOrderIds: Set<Long>,
     onInspect: () -> Unit,
     onEdit: () -> Unit,
     onRequestCancel: () -> Unit,
     onHide: () -> Unit,
-    onRateSeller: () -> Unit
+    onRateSeller: (OrderSellerTarget) -> Unit
 ) {
     val canEdit = order.isEditableByClient
     val canCancel = order.canRequestCancellation
     val canHide = order.canHideFromClientList
-    val canRateSellerNow = order.canRateSeller && !alreadyRatedSeller
+    val sellerTargets = order.sellerTargets(
+        locallyRatedOrderSellerKeys = locallyRatedSellerOrderKeys,
+        locallyRatedOrderIds = locallyRatedSellerOrderIds
+    )
+    val sellerRatingEligible = order.status != OrderStatus.CANCELLED &&
+        (order.canRate == true || order.status.isFinished)
 
     SolarCard(
         modifier = Modifier.fillMaxWidth(),
@@ -820,7 +870,13 @@ private fun ClientOrderCard(
                 )
                 OrderStatusBadge(status = order.status)
             }
-            if (order.effectiveSellerName.isNotBlank()) {
+            if (sellerTargets.size > 1) {
+                Text(
+                    text = "البائعون: ${sellerTargets.joinToString(" • ") { it.sellerName }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SolarGreenDark
+                )
+            } else if (order.effectiveSellerName.isNotBlank()) {
                 Text(
                     text = "البائع: ${order.effectiveSellerName}",
                     style = MaterialTheme.typography.bodySmall,
@@ -908,23 +964,34 @@ private fun ClientOrderCard(
                     }
                 }
             }
-            if (canRateSellerNow) {
-                OutlinedButton(
-                    onClick = onRateSeller,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("rate_seller_button_${order.id}")
-                ) {
-                    Icon(Icons.Default.Star, contentDescription = null, tint = SolarAmberAccent, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("تقييم البائع")
+            if (sellerRatingEligible && sellerTargets.isNotEmpty()) {
+                sellerTargets.forEach { target ->
+                    val buttonTag = if (sellerTargets.size == 1) {
+                        "rate_seller_button_${order.id}"
+                    } else {
+                        "rate_seller_button_${order.id}_${target.sellerId}"
+                    }
+                    if (!target.isRated) {
+                        OutlinedButton(
+                            onClick = { onRateSeller(target) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(buttonTag)
+                        ) {
+                            Icon(Icons.Default.Star, contentDescription = null, tint = SolarAmberAccent, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (sellerTargets.size > 1) "تقييم البائع: ${target.sellerName}" else "تقييم البائع"
+                            )
+                        }
+                    } else {
+                        StatusPill(
+                            label = if (sellerTargets.size > 1) "تم تقييم البائع (${target.sellerName})" else "تم تقييم البائع",
+                            background = SolarGreenLight,
+                            foreground = SolarGreenDark
+                        )
+                    }
                 }
-            } else if (alreadyRatedSeller && order.effectiveSellerId > 0L && order.status != OrderStatus.CANCELLED) {
-                StatusPill(
-                    label = "تم تقييم البائع",
-                    background = SolarGreenLight,
-                    foreground = SolarGreenDark
-                )
             }
         }
     }

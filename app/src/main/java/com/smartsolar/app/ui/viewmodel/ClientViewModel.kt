@@ -92,6 +92,9 @@ class ClientViewModel(
     private val _locallyRatedSellerOrderIds = MutableStateFlow<Set<Long>>(emptySet())
     val locallyRatedSellerOrderIds: StateFlow<Set<Long>> = _locallyRatedSellerOrderIds.asStateFlow()
 
+    private val _locallyRatedSellerOrderKeys = MutableStateFlow<Set<String>>(emptySet())
+    val locallyRatedSellerOrderKeys: StateFlow<Set<String>> = _locallyRatedSellerOrderKeys.asStateFlow()
+
     private var productsLoadJob: Job? = null
     private var hiddenKeysJob: Job? = null
     private var currentClientUserId: Long = 0L
@@ -439,25 +442,48 @@ class ClientViewModel(
         stars: Int,
         comment: String
     ) {
-        val sellerId = order.effectiveSellerId
-        if (sellerId <= 0L) {
+        submitSellerRating(
+            order = order,
+            sellerId = order.effectiveSellerId,
+            sellerName = order.effectiveSellerName,
+            stars = stars,
+            comment = comment
+        )
+    }
+
+    fun submitSellerRating(
+        order: Order,
+        sellerId: Long,
+        @Suppress("UNUSED_PARAMETER") sellerName: String = "",
+        stars: Int,
+        comment: String
+    ) {
+        if (_sellerRatingSubmitState.value is NetworkResult.Loading) return
+        val targetSellerId = sellerId.takeIf { it > 0L } ?: order.effectiveSellerId
+        if (targetSellerId <= 0L) {
             _sellerRatingSubmitState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
                 "لا تتوفر بيانات البائع لهذا الطلب."
             )
             return
         }
-        if (order.isRated || order.id in _locallyRatedSellerOrderIds.value) {
+        val key = "${order.id}_${targetSellerId}"
+        val alreadyRatedThisSeller = !order.canRateSellerFor(
+            targetSellerId = targetSellerId,
+            locallyRatedOrderSellerKeys = _locallyRatedSellerOrderKeys.value,
+            locallyRatedOrderIds = _locallyRatedSellerOrderIds.value
+        )
+        if (order.status == OrderStatus.CANCELLED || !(order.canRate == true || order.status.isFinished)) {
             _sellerRatingSubmitState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
-                "تم تقييم البائع لهذا الطلب مسبقاً ولا يمكن تكرار التقييم."
+                "يتاح تقييم البائع بعد تسليم أو اكتمال الطلب فقط."
             )
             return
         }
-        if (!order.canRateSeller) {
+        if (alreadyRatedThisSeller) {
             _sellerRatingSubmitState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
-                "يتاح تقييم البائع بعد اكتمال الطلب فقط."
+                "تم تقييم هذا البائع ضمن هذا الطلب مسبقاً ولا يمكن تكرار التقييم."
             )
             return
         }
@@ -471,26 +497,45 @@ class ClientViewModel(
         viewModelScope.launch {
             _sellerRatingSubmitState.value = NetworkResult.Loading
             val res = catalogRepository.submitSellerRating(
-                sellerId = sellerId,
+                sellerId = targetSellerId,
                 orderId = order.id,
                 stars = stars,
                 comment = comment
             )
             if (res is NetworkResult.Success) {
-                _locallyRatedSellerOrderIds.value = _locallyRatedSellerOrderIds.value + order.id
+                val updatedKeys = _locallyRatedSellerOrderKeys.value + key
+                _locallyRatedSellerOrderKeys.value = updatedKeys
                 val currentOrders = (_ordersState.value as? NetworkResult.Success)?.data
                 if (currentOrders != null) {
                     _ordersState.value = NetworkResult.Success(
-                        currentOrders.map {
-                            if (it.id == order.id) it.copy(isRated = true, canRate = false) else it
+                        currentOrders.map { existing ->
+                            if (existing.id == order.id) {
+                                val nextRatedIds = existing.ratedSellerIds + targetSellerId
+                                val nextTargets = existing.copy(ratedSellerIds = nextRatedIds)
+                                    .sellerTargets(updatedKeys, _locallyRatedSellerOrderIds.value)
+                                val allRated = nextTargets.isEmpty() || nextTargets.all { it.isRated }
+                                if (allRated) {
+                                    _locallyRatedSellerOrderIds.value = _locallyRatedSellerOrderIds.value + order.id
+                                }
+                                existing.copy(
+                                    ratedSellerIds = nextRatedIds,
+                                    isRated = allRated,
+                                    canRate = !allRated
+                                )
+                            } else existing
                         }
                     )
+                } else {
+                    val singleTarget = order.sellerTargets(updatedKeys, _locallyRatedSellerOrderIds.value)
+                    if (singleTarget.size <= 1 || singleTarget.all { it.isRated }) {
+                        _locallyRatedSellerOrderIds.value = _locallyRatedSellerOrderIds.value + order.id
+                    }
                 }
                 val newAvg = res.data.averageRating
                 val newCount = res.data.ratingsCount
                 if (newAvg != null || newCount != null) {
                     _selectedProduct.value = _selectedProduct.value?.let { current ->
-                        if (current.vendorId == sellerId) {
+                        if (current.vendorId == targetSellerId) {
                             current.copy(
                                 sellerRatingAvg = newAvg ?: current.sellerRatingAvg,
                                 sellerRatingCount = newCount ?: current.sellerRatingCount
@@ -500,8 +545,8 @@ class ClientViewModel(
                 }
                 loadOrders()
                 loadNotifications()
-                if (_selectedSellerInfo.value?.first == sellerId) {
-                    loadSellerRatings(sellerId)
+                if (_selectedSellerInfo.value?.first == targetSellerId) {
+                    loadSellerRatings(targetSellerId)
                 }
             }
             _sellerRatingSubmitState.value = res
@@ -578,6 +623,7 @@ class ClientViewModel(
     }
 
     fun verifyCartBeforeCheckout() {
+        if (_stockVerificationState.value is NetworkResult.Loading) return
         viewModelScope.launch {
             _stockVerificationState.value = NetworkResult.Loading
             val res = catalogRepository.verifyCartStock(cartItems.value)
@@ -593,6 +639,7 @@ class ClientViewModel(
     }
 
     fun submitOrder(shippingAddress: String, phone: String, notes: String) {
+        if (_checkoutState.value is NetworkResult.Loading) return
         if (shippingAddress.trim().length < 4) {
             _checkoutState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
@@ -1363,6 +1410,7 @@ class ClientViewModel(
         phone: String = "",
         roofType: String = "مسطح خرساني"
     ) {
+        if (_installationSubmitState.value is NetworkResult.Loading) return
         if (location.trim().length < 3 || systemDetails.trim().length < 3) {
             _installationSubmitState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,
@@ -1421,6 +1469,7 @@ class ClientViewModel(
         phone: String = "",
         priority: String = "medium"
     ) {
+        if (_maintenanceSubmitState.value is NetworkResult.Loading) return
         if (systemDetails.trim().length < 3 || faultDetails.trim().length < 5 || location.trim().length < 3) {
             _maintenanceSubmitState.value = NetworkResult.Error(
                 NetworkErrorType.VALIDATION_ERROR,

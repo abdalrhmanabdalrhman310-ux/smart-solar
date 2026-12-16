@@ -21,6 +21,7 @@ object PhpEndpointContract {
     const val FILE_INSTALLATIONS = "installations.php"
     const val FILE_MAINTENANCE = "maintenance.php"
     const val FILE_RATINGS = "ratings.php"
+    const val FILE_SELLER_RATINGS = "seller_ratings.php"
     const val FILE_PRODUCT_RATINGS = "product_ratings.php"
     const val FILE_NOTIFICATIONS = "notifications.php"
 
@@ -155,16 +156,29 @@ object PhpEndpointContract {
         ),
         EndpointSpec(
             phpFile = FILE_RATINGS,
-            mysqlTables = "ratings, seller_ratings, engineers, users, orders, installations, maintenance",
+            mysqlTables = "ratings, engineers, users, installations, maintenance",
+            supportedMethods = "POST (JSON)",
+            purposeArabic = "إرسال تقييمات المهندسين بعد اكتمال طلبات التركيب أو الصيانة (مع جلب تقييمات المهندس عبر engineers.php)",
+            actionsSummary = "POST: create (للمهندس)",
+            fieldsSummary = "engineer_id, request_id, service_type, stars, comment",
+            authRequirement = "يتطلب حساب عميل مكتمل الطلب",
+            expectedResponse = "{\"ok\": true, \"message\": \"...\", \"data\": {...}}",
+            expectedErrors = "400، 401، 403، 409 (تقييم مكرر)",
+            isConfirmedBySpec = true,
+            requiresPhpConfirmationNote = "مخصص لتقييم المهندسين عبر request_id و service_type."
+        ),
+        EndpointSpec(
+            phpFile = FILE_SELLER_RATINGS,
+            mysqlTables = "seller_ratings, users, orders",
             supportedMethods = "GET / POST (JSON)",
-            purposeArabic = "عرض وإرسال تقييمات البائعين (seller_id / rate_seller) وإرسال تقييمات المهندسين (request_id و service_type)",
-            actionsSummary = "GET: ?seller_id=ID | POST: create (للمهندس) | POST: action=rate_seller (للبائع)",
-            fieldsSummary = "المهندس: engineer_id, request_id, service_type, stars, comment | البائع: action=rate_seller, seller_id, order_id, stars, comment | الاستجابة: seller_id, seller_name, rating_avg, rating_count, ratings[]",
-            authRequirement = "العرض: متاح للجميع | الإرسال: يتطلب حساب عميل مكتمل الطلب",
+            purposeArabic = "عرض وإرسال تقييمات البائعين المرتبطة بطلبات الشراء المسلمة أو المكتملة",
+            actionsSummary = "GET: ?seller_id=ID | POST: action=rate_seller أو create",
+            fieldsSummary = "seller_id, order_id, stars (1..5), comment | الاستجابة: seller_id, seller_name, rating_avg, rating_count, ratings[]",
+            authRequirement = "العرض: متاح للجميع | الإرسال: يتطلب حساب عميل بطلب مسلم أو مكتمل",
             expectedResponse = "{\"ok\": true, \"message\": \"...\", \"data\": {\"rating_avg\": ..., \"rating_count\": ..., \"ratings\": [...]}}",
             expectedErrors = "400، 401، 403، 409 (تقييم مكرر)",
             isConfirmedBySpec = true,
-            requiresPhpConfirmationNote = "يدعم GET ?seller_id= و POST action=rate_seller للبائعين، وإرسال تقييم المهندس عبر request_id."
+            requiresPhpConfirmationNote = "نقطة API الخاصة بتقييم البائعين المرتبطة بالطلبات المكتملة والمسلمة."
         ),
         EndpointSpec(
             phpFile = FILE_PRODUCT_RATINGS,

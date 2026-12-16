@@ -404,22 +404,23 @@ interface SolarApiService {
         @Query("action") actionQuery: String = request.action
     ): ApiBaseResponse<ServiceTaskDto>
 
-    // 9. ratings.php (Engineer ratings POST + Seller ratings GET/POST)
+    // 9. ratings.php (Engineer ratings POST)
     @POST(PhpEndpointContract.FILE_RATINGS)
     suspend fun submitRating(
         @Body request: SubmitRatingRequestDto,
         @Query("action") actionQuery: String = "create"
     ): ApiBaseResponse<EngineerRatingDto>
 
-    @GET(PhpEndpointContract.FILE_RATINGS)
+    // 9a. seller_ratings.php (Seller ratings GET/POST)
+    @GET(PhpEndpointContract.FILE_SELLER_RATINGS)
     suspend fun getSellerRatings(
         @Query("seller_id") sellerId: Long
     ): ApiBaseResponse<SellerRatingsPayloadDto>
 
-    @POST(PhpEndpointContract.FILE_RATINGS)
+    @POST(PhpEndpointContract.FILE_SELLER_RATINGS)
     suspend fun submitSellerRating(
         @Body request: SubmitSellerRatingRequestDto,
-        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_RATE_SELLER
+        @Query("action") actionQuery: String = request.action
     ): ApiBaseResponse<SellerRatingSubmitResultDto>
 
     // 9b. product_ratings.php

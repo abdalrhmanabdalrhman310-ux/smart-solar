@@ -353,45 +353,64 @@ class NetworkClientFactory(
         val path = response.request.url.encodedPath
         val endpointName = path.substringAfterLast('/').ifBlank { path }
 
-        if (response.isSuccessful && !path.endsWith(PhpEndpointContract.FILE_BOOTSTRAP)) {
-            val clean = rawString.trimStart('\uFEFF').trim()
-            if (clean.isEmpty()) {
-                runCatching {
-                    android.util.Log.w(
-                        "SmartSolarNet",
-                        "Empty JSON response from endpoint=$endpointName http=${response.code} contentType=$contentTypeText"
+        val clean = rawString.trimStart('\uFEFF').trim()
+        if (!path.endsWith(PhpEndpointContract.FILE_BOOTSTRAP)) {
+            if (response.isSuccessful) {
+                if (clean.isEmpty()) {
+                    runCatching {
+                        android.util.Log.w(
+                            "SmartSolarNet",
+                            "Empty JSON response from endpoint=$endpointName http=${response.code} contentType=$contentTypeText"
+                        )
+                    }
+                    throw PhpNonJsonResponseException(
+                        httpCode = response.code,
+                        contentType = contentTypeText,
+                        endpoint = endpointName,
+                        isHtml = false,
+                        preview = ""
                     )
                 }
-                throw PhpNonJsonResponseException(
-                    httpCode = response.code,
-                    contentType = contentTypeText,
-                    endpoint = endpointName,
-                    isHtml = false,
-                    preview = ""
-                )
-            }
-            if (!clean.startsWith("{") && !clean.startsWith("[")) {
+                if (!clean.startsWith("{") && !clean.startsWith("[")) {
+                    val recoveredJson = extractTrailingJsonIfValid(clean)
+                    val looksHtml = looksLikeHtmlPayload(clean)
+                    val safePreview = sanitizeLogSnippet(clean)
+                    runCatching {
+                        android.util.Log.w(
+                            "SmartSolarNet",
+                            "Non-JSON response on endpoint=$endpointName http=${response.code} contentType=$contentTypeText isHtml=$looksHtml recoveredJson=${recoveredJson != null} preview=$safePreview"
+                        )
+                    }
+                    if (recoveredJson != null) {
+                        val normalized = normalizePhpJsonBody(path = path, rawBody = recoveredJson)
+                        val newBody = normalized.toResponseBody("application/json; charset=utf-8".toMediaTypeOrNull())
+                        return@Interceptor response.newBuilder().body(newBody).build()
+                    }
+                    throw PhpNonJsonResponseException(
+                        httpCode = response.code,
+                        contentType = contentTypeText,
+                        endpoint = endpointName,
+                        isHtml = looksHtml,
+                        preview = safePreview
+                    )
+                }
+            } else if (response.code >= 500) {
                 val recoveredJson = extractTrailingJsonIfValid(clean)
-                val looksHtml = looksLikeHtmlPayload(clean)
-                val safePreview = sanitizeLogSnippet(clean)
-                runCatching {
-                    android.util.Log.w(
-                        "SmartSolarNet",
-                        "Non-JSON response on endpoint=$endpointName http=${response.code} contentType=$contentTypeText isHtml=$looksHtml recoveredJson=${recoveredJson != null} preview=$safePreview"
-                    )
-                }
-                if (recoveredJson != null) {
+                if (recoveredJson != null && isJsonSuccessEnvelope(recoveredJson)) {
+                    runCatching {
+                        android.util.Log.w(
+                            "SmartSolarNet",
+                            "Recovered HTTP ${response.code} with explicit ok/success=true JSON on endpoint=$endpointName"
+                        )
+                    }
                     val normalized = normalizePhpJsonBody(path = path, rawBody = recoveredJson)
-                    val newBody = normalized.toResponseBody(contentType ?: "application/json; charset=utf-8".toMediaTypeOrNull())
-                    return@Interceptor response.newBuilder().body(newBody).build()
+                    val newBody = normalized.toResponseBody("application/json; charset=utf-8".toMediaTypeOrNull())
+                    return@Interceptor response.newBuilder()
+                        .code(200)
+                        .message("OK")
+                        .body(newBody)
+                        .build()
                 }
-                throw PhpNonJsonResponseException(
-                    httpCode = response.code,
-                    contentType = contentTypeText,
-                    endpoint = endpointName,
-                    isHtml = looksHtml,
-                    preview = safePreview
-                )
             }
         }
 
@@ -423,6 +442,7 @@ class NetworkClientFactory(
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .retryOnConnectionFailure(false)
         .addInterceptor(dynamicTimeoutInterceptor)
         .addInterceptor(dynamicBaseUrlInterceptor)
         .addInterceptor(sessionAuthInterceptor)
@@ -812,6 +832,35 @@ class NetworkClientFactory(
                                         mutableObj["data"] = wrapper
                                         modified = true
                                     }
+                                } else if (
+                                    path.endsWith(PhpEndpointContract.FILE_ORDERS) ||
+                                    path.endsWith(PhpEndpointContract.FILE_INSTALLATIONS) ||
+                                    path.endsWith(PhpEndpointContract.FILE_MAINTENANCE) ||
+                                    path.endsWith(PhpEndpointContract.FILE_SELLER_RATINGS) ||
+                                    path.endsWith(PhpEndpointContract.FILE_RATINGS)
+                                ) {
+                                    val flatEntityKeys = setOf(
+                                        "id", "order_id", "request_id", "order_number", "request_number",
+                                        "engineer_id", "engineer_name", "assignment_status",
+                                        "seller_id", "seller_name", "rating_avg", "average_rating",
+                                        "rating_count", "ratings_count"
+                                    )
+                                    if (flatEntityKeys.any { mutableObj.containsKey(it) }) {
+                                        val envelopeKeys = setOf(
+                                            "ok", "success", "message", "msg", "error", "errors",
+                                            "session_expired", "data"
+                                        )
+                                        val wrapper = mutableMapOf<String, Any?>()
+                                        mutableObj.forEach { (k, v) ->
+                                            if (k !in envelopeKeys) wrapper[k] = v
+                                        }
+                                        if (!wrapper.containsKey("id")) {
+                                            val fallbackId = wrapper["order_id"] ?: wrapper["request_id"]
+                                            if (fallbackId != null) wrapper["id"] = fallbackId
+                                        }
+                                        mutableObj["data"] = wrapper
+                                        modified = true
+                                    }
                                 }
                             }
                         }
@@ -854,6 +903,23 @@ class NetworkClientFactory(
             return if (parsed is Map<*, *> || parsed is List<*>) candidate else null
         }
 
+        internal fun isJsonSuccessEnvelope(rawJson: String): Boolean {
+            val clean = rawJson.trimStart('\uFEFF').trim()
+            if (!clean.startsWith("{")) return false
+            val parsed = runCatching { genericJsonAdapter.fromJson(clean) as? Map<*, *> }.getOrNull() ?: return false
+            val expired = parsed["session_expired"].let {
+                it == true || it?.toString()?.trim()?.lowercase() in setOf("true", "1")
+            }
+            if (expired) return false
+            val okFlag = parsed["ok"].let {
+                it == true || it == 1 || it == 1.0 || it?.toString()?.trim()?.lowercase() in setOf("true", "1")
+            }
+            val successFlag = parsed["success"].let {
+                it == true || it == 1 || it == 1.0 || it?.toString()?.trim()?.lowercase() in setOf("true", "1")
+            }
+            return okFlag || successFlag
+        }
+
         internal data class ExtractedServerError(
             val message: String,
             val sessionExpired: Boolean = false
@@ -862,8 +928,13 @@ class NetworkClientFactory(
         internal fun extractServerErrorDetails(rawBody: String): ExtractedServerError {
             val clean = rawBody.trimStart('\uFEFF').trim()
             if (clean.isBlank()) return ExtractedServerError("")
-            if (clean.startsWith("{")) {
-                val parsed = runCatching { genericJsonAdapter.fromJson(clean) as? Map<*, *> }.getOrNull()
+            val jsonCandidate = if (clean.startsWith("{")) {
+                clean
+            } else {
+                extractTrailingJsonIfValid(clean)?.takeIf { it.startsWith("{") }
+            }
+            if (jsonCandidate != null) {
+                val parsed = runCatching { genericJsonAdapter.fromJson(jsonCandidate) as? Map<*, *> }.getOrNull()
                 if (parsed != null) {
                     val expired = parsed["session_expired"].let {
                         it == true || it?.toString()?.trim()?.lowercase() in setOf("true", "1")

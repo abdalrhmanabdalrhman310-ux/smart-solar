@@ -83,6 +83,14 @@ class VendorViewModel(
 
     fun updateOrderStatus(order: Order, newStatus: com.smartsolar.app.domain.model.OrderStatus) {
         if (_orderStatusUpdateState.value is NetworkResult.Loading) return
+        if (!order.canVendorTransitionTo(newStatus)) {
+            _orderStatusUpdateState.value = NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = order.vendorTransitionBlockedReason(newStatus)
+                    .ifBlank { "لا يمكن تغيير حالة الطلب إلى ${newStatus.arabicLabel}." }
+            )
+            return
+        }
         viewModelScope.launch {
             _orderStatusUpdateState.value = NetworkResult.Loading
             when (val res = catalogRepository.updateOrderStatus(order.id, newStatus)) {
@@ -90,7 +98,12 @@ class VendorViewModel(
                     val merged = if (res.data.items.isNotEmpty() && res.data.id > 0L) {
                         res.data
                     } else {
-                        order.copy(status = newStatus)
+                        val effectiveStatus = if (res.data.id > 0L && res.data.rawStatus.isNotBlank()) {
+                            res.data.status
+                        } else {
+                            newStatus
+                        }
+                        order.copy(status = effectiveStatus, rawStatus = effectiveStatus.apiValue)
                     }
                     val currentOrders = (_ordersState.value as? NetworkResult.Success)?.data
                     if (currentOrders != null) {

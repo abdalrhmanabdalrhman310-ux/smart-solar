@@ -272,28 +272,66 @@ class CatalogRepository(
                 return completedFallback
             }
         }
+        if (newStatus == OrderStatus.COMPLETED) {
+            val deliveredFallback = performOrderStatusUpdate(
+                orderId = orderId,
+                action = PhpEndpointContract.ACTION_UPDATE_STATUS,
+                apiStatus = OrderStatus.DELIVERED.apiValue,
+                targetStatus = OrderStatus.COMPLETED
+            )
+            if (deliveredFallback is NetworkResult.Success) {
+                return deliveredFallback
+            }
+        }
         if (newStatus == OrderStatus.CANCELLED &&
             primary is NetworkResult.Error &&
-            isUnsupportedActionText("${primary.arabicMessage} ${primary.technicalDetail}")
+            !isTerminalOrderConflictText("${primary.arabicMessage} ${primary.technicalDetail}")
         ) {
             val cancelFallback = performOrderStatusUpdate(
                 orderId = orderId,
                 action = PhpEndpointContract.ACTION_CANCEL,
                 apiStatus = OrderStatus.CANCELLED.apiValue,
-                targetStatus = OrderStatus.CANCELLED
+                targetStatus = OrderStatus.CANCELLED,
+                cancellationReason = "إلغاء الطلب من لوحة البائع"
             )
             if (cancelFallback is NetworkResult.Success) {
                 return cancelFallback
             }
+            if (cancelFallback is NetworkResult.Error && isFatalSessionOrNetworkError(cancelFallback)) {
+                return cancelFallback
+            }
+            val singleLCanceledFallback = performOrderStatusUpdate(
+                orderId = orderId,
+                action = PhpEndpointContract.ACTION_UPDATE_STATUS,
+                apiStatus = "canceled",
+                targetStatus = OrderStatus.CANCELLED,
+                cancellationReason = "إلغاء الطلب من لوحة البائع"
+            )
+            if (singleLCanceledFallback is NetworkResult.Success) {
+                return singleLCanceledFallback
+            }
         }
         return primary
+    }
+
+    private fun isTerminalOrderConflictText(raw: String): Boolean {
+        val normalized = raw.trim().lowercase()
+        return normalized.contains("ملغي مسبق") ||
+            normalized.contains("تم تسليم") ||
+            normalized.contains("تم التسليم") ||
+            normalized.contains("طلب مكتمل") ||
+            normalized.contains("already delivered") ||
+            normalized.contains("already completed") ||
+            normalized.contains("already cancelled") ||
+            normalized.contains("already canceled")
     }
 
     private suspend fun performOrderStatusUpdate(
         orderId: Long,
         action: String,
         apiStatus: String,
-        targetStatus: OrderStatus
+        targetStatus: OrderStatus,
+        cancellationReason: String? = null
     ): NetworkResult<Order> {
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
             api.updateOrderStatus(
@@ -301,7 +339,9 @@ class CatalogRepository(
                     action = action,
                     id = orderId,
                     status = apiStatus,
-                    engineerNotes = ""
+                    engineerNotes = "",
+                    cancellationReason = cancellationReason,
+                    reason = cancellationReason
                 ),
                 actionQuery = action,
                 idQuery = orderId
@@ -791,11 +831,11 @@ class CatalogRepository(
             return NetworkResult.Error(
                 type = NetworkErrorType.VALIDATION_ERROR,
                 arabicMessage = "تعذر تحديد معرف البائع.",
-                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS,
                 needsPhpConfirmation = false
             )
         }
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_RATINGS) {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_SELLER_RATINGS) {
             api.getSellerRatings(sellerId = sellerId)
         }
         return when (result) {
@@ -805,13 +845,13 @@ class CatalogRepository(
                     NetworkResult.Error(
                         type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
                         arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
-                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                        phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS
                     )
                 } else if (!resp.isOperationSuccess()) {
                     NetworkResult.Error(
                         type = NetworkErrorType.SERVER_ERROR,
                         arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تحميل تقييمات البائع." },
-                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                        phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS
                     )
                 } else {
                     val payload = resp.data
@@ -851,7 +891,7 @@ class CatalogRepository(
             return NetworkResult.Error(
                 type = NetworkErrorType.VALIDATION_ERROR,
                 arabicMessage = "لا تتوفر بيانات البائع لهذا الطلب.",
-                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS,
                 needsPhpConfirmation = false
             )
         }
@@ -859,7 +899,7 @@ class CatalogRepository(
             return NetworkResult.Error(
                 type = NetworkErrorType.VALIDATION_ERROR,
                 arabicMessage = "معرف الطلب غير صالح للتقييم.",
-                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS,
                 needsPhpConfirmation = false
             )
         }
@@ -867,14 +907,47 @@ class CatalogRepository(
             return NetworkResult.Error(
                 type = NetworkErrorType.VALIDATION_ERROR,
                 arabicMessage = "يرجى اختيار تقييم من 1 إلى 5 نجوم.",
-                phpEndpoint = PhpEndpointContract.FILE_RATINGS,
+                phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS,
                 needsPhpConfirmation = false
             )
         }
         val cleanComment = comment.trim()
-        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_RATINGS) {
+        val primary = performSubmitSellerRating(
+            action = PhpEndpointContract.ACTION_RATE_SELLER,
+            sellerId = sellerId,
+            orderId = orderId,
+            stars = stars,
+            cleanComment = cleanComment
+        )
+        if (primary is NetworkResult.Success || (primary is NetworkResult.Error && isFatalSessionOrNetworkError(primary))) {
+            return primary
+        }
+        if (primary is NetworkResult.Error && isUnsupportedActionText("${primary.arabicMessage} ${primary.technicalDetail}")) {
+            val createFallback = performSubmitSellerRating(
+                action = "create",
+                sellerId = sellerId,
+                orderId = orderId,
+                stars = stars,
+                cleanComment = cleanComment
+            )
+            if (createFallback is NetworkResult.Success) {
+                return createFallback
+            }
+        }
+        return primary
+    }
+
+    private suspend fun performSubmitSellerRating(
+        action: String,
+        sellerId: Long,
+        orderId: Long,
+        stars: Int,
+        cleanComment: String
+    ): NetworkResult<SellerRatingSubmitResult> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_SELLER_RATINGS) {
             api.submitSellerRating(
                 SubmitSellerRatingRequestDto(
+                    action = action,
                     sellerId = sellerId,
                     orderId = orderId,
                     stars = stars,
@@ -889,13 +962,13 @@ class CatalogRepository(
                     NetworkResult.Error(
                         type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
                         arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
-                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                        phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS
                     )
                 } else if (!resp.isOperationSuccess()) {
                     NetworkResult.Error(
                         type = NetworkErrorType.SERVER_ERROR,
                         arabicMessage = resp.resolvedMessage().ifBlank { "تعذر إرسال تقييم البائع." },
-                        phpEndpoint = PhpEndpointContract.FILE_RATINGS
+                        phpEndpoint = PhpEndpointContract.FILE_SELLER_RATINGS
                     )
                 } else {
                     val data = resp.data
@@ -1050,6 +1123,7 @@ class CatalogRepository(
             rawStatus = status.orEmpty(),
             canRate = canRate,
             isRated = isRated ?: false,
+            ratedSellerIds = ratedSellerIds.orEmpty().filter { it > 0L }.toSet(),
             createdAt = createdAt.orEmpty(),
             updatedAt = updatedAt.orEmpty(),
             reviewedAt = reviewedAt?.takeIf { it.isNotBlank() } ?: confirmedAt.orEmpty(),

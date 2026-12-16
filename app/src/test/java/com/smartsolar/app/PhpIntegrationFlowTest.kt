@@ -90,6 +90,9 @@ class PhpIntegrationFlowTest {
     private var rejectUpdateOnServices = false
     private var rejectInstallationsDetail = false
     private var simulateInstallationsHtmlCode: Int? = null
+    private var simulateHttp500WithJsonOnCreate = false
+    private var strictVendorOrderBackend = false
+    private var sellerRatingsRequiresCreateAction = false
     private var engineerAvailabilityOnServer = "available"
     private var nextUserId = 100L
     private var nextProductId = 500L
@@ -102,6 +105,9 @@ class PhpIntegrationFlowTest {
         storedSellerRatings.clear()
         rejectInstallationsDetail = false
         simulateInstallationsHtmlCode = null
+        simulateHttp500WithJsonOnCreate = false
+        strictVendorOrderBackend = false
+        sellerRatingsRequiresCreateAction = false
         runBlocking {
             container.sessionPreferences.clearSession()
             container.sessionPreferences.resetServerConfigToDefault()
@@ -462,8 +468,8 @@ class PhpIntegrationFlowTest {
         assertEquals(1, ratingsList.size)
         assertEquals("عمل ممتاز", ratingsList.first().comment)
         assertTrue(
-            "Expected zero GET requests to ratings.php",
-            recordedRequests.none { it.startsWith("GET ") && it.contains("ratings.php") }
+            "Expected zero GET requests to engineer ratings.php",
+            recordedRequests.none { it.startsWith("GET ") && it.contains("/ratings.php") }
         )
     }
 
@@ -951,6 +957,203 @@ class PhpIntegrationFlowTest {
         }
     }
 
+    @Test
+    fun `recovers valid HTTP 500 JSON on installation maintenance and order creation without duplicate requests`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+        simulateHttp500WithJsonOnCreate = true
+        storedInstallations.clear()
+        storedMaintenance.clear()
+        storedOrders.clear()
+        recordedRequests.clear()
+
+        // 1. Auto-assign installation without image under HTTP 500 + embedded warning/JSON
+        val instRes = container.servicesRepository.createInstallationRequest(
+            location = "صنعاء - شارع الخمسين",
+            systemDetails = "5 kW",
+            description = "تركيب مع تعيين تلقائي",
+            requestedDate = "2026-12-20",
+            engineerId = null,
+            phone = "777123456"
+        )
+        assertTrue("Expected HTTP 500 JSON recovery success for installation, got $instRes", instRes is NetworkResult.Success)
+        assertEquals(1, storedInstallations.size)
+        assertEquals("awaiting_assignment", (instRes as NetworkResult.Success).data.assignmentStatus)
+        assertEquals(1, recordedRequests.count { it.contains("installations.php") })
+
+        // 2. Auto-assign maintenance without image under HTTP 500 + embedded JSON
+        val maintRes = container.servicesRepository.createMaintenanceRequest(
+            systemDetails = "3 kW",
+            issueType = "انخفاض الشحن",
+            faultDetails = "البطارية تفصل ليلاً",
+            location = "تعز - الحوبان",
+            requestedDate = "2026-12-21",
+            engineerId = null,
+            phone = "777222333"
+        )
+        assertTrue("Expected HTTP 500 JSON recovery success for maintenance, got $maintRes", maintRes is NetworkResult.Success)
+        assertEquals(1, storedMaintenance.size)
+        assertEquals(1, recordedRequests.count { it.contains("maintenance.php") })
+
+        // 3. Order creation under HTTP 500 + flat JSON
+        val orderRes = container.catalogRepository.createOrder(
+            shippingAddress = "عدن - خور مكسر",
+            phone = "777444555",
+            notes = "التوصيل عصراً",
+            cartItems = listOf(
+                com.smartsolar.app.domain.model.CartItem(
+                    productId = 501L,
+                    productName = "لوح 550W",
+                    imageUrl = "",
+                    unitPrice = 125000.0,
+                    quantity = 2,
+                    availableStock = 10,
+                    vendorId = 201L
+                )
+            )
+        )
+        assertTrue("Expected HTTP 500 JSON recovery success for order, got $orderRes", orderRes is NetworkResult.Success)
+        assertEquals(1, storedOrders.size)
+        assertEquals(1, recordedRequests.count { it.contains("orders.php") })
+        simulateHttp500WithJsonOnCreate = false
+    }
+
+    @Test
+    fun `vendor order status fallbacks handle completed-delivered and cancel-action while blocking backwards transitions`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+        strictVendorOrderBackend = true
+        storedOrders.clear()
+        storedOrders.add(
+            JSONObject()
+                .put("id", 980)
+                .put("order_number", "ORD-980")
+                .put("shipping_address", "صنعاء")
+                .put("total_amount", 100000.0)
+                .put("status", "processing")
+        )
+        storedOrders.add(
+            JSONObject()
+                .put("id", 981)
+                .put("order_number", "ORD-981")
+                .put("shipping_address", "تعز")
+                .put("total_amount", 75000.0)
+                .put("status", "pending")
+        )
+
+        val vendorVm = com.smartsolar.app.ui.viewmodel.VendorViewModel(container.catalogRepository)
+        vendorVm.loadVendorOrders()
+        var attempts = 0
+        while (vendorVm.ordersState.value is NetworkResult.Loading && attempts < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25)
+            attempts++
+        }
+        val loadedOrders = (vendorVm.ordersState.value as NetworkResult.Success).data
+        val processingOrder = loadedOrders.first { it.id == 980L }
+        val pendingOrder = loadedOrders.first { it.id == 981L }
+
+        // 1. Backwards transition processing -> pending is blocked locally without hitting server
+        recordedRequests.clear()
+        vendorVm.updateOrderStatus(processingOrder, OrderStatus.PENDING)
+        assertTrue(vendorVm.orderStatusUpdateState.value is NetworkResult.Error)
+        assertEquals(NetworkErrorType.VALIDATION_ERROR, (vendorVm.orderStatusUpdateState.value as NetworkResult.Error).type)
+        assertTrue(recordedRequests.none { it.contains("orders.php") })
+        vendorVm.clearOrderStatusUpdateState()
+
+        // 2. PROCESSING -> COMPLETED succeeds via fallback to delivered when backend rejects "completed"
+        vendorVm.updateOrderStatus(processingOrder, OrderStatus.COMPLETED)
+        attempts = 0
+        while ((vendorVm.orderStatusUpdateState.value == null || vendorVm.orderStatusUpdateState.value is NetworkResult.Loading) && attempts < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25)
+            attempts++
+        }
+        assertTrue("Expected COMPLETED/DELIVERED fallback success, got ${vendorVm.orderStatusUpdateState.value}", vendorVm.orderStatusUpdateState.value is NetworkResult.Success)
+        val completedMerged = (vendorVm.orderStatusUpdateState.value as NetworkResult.Success).data
+        assertEquals(OrderStatus.DELIVERED, completedMerged.status)
+        vendorVm.clearOrderStatusUpdateState()
+
+        // 3. Terminal order blocks further updates
+        vendorVm.updateOrderStatus(completedMerged, OrderStatus.SHIPPED)
+        assertTrue(vendorVm.orderStatusUpdateState.value is NetworkResult.Error)
+        vendorVm.clearOrderStatusUpdateState()
+
+        // 4. PENDING -> CANCELLED falls back to action=cancel with default cancellation_reason
+        vendorVm.updateOrderStatus(pendingOrder, OrderStatus.CANCELLED)
+        attempts = 0
+        while ((vendorVm.orderStatusUpdateState.value == null || vendorVm.orderStatusUpdateState.value is NetworkResult.Loading) && attempts < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            kotlinx.coroutines.delay(25)
+            attempts++
+        }
+        assertTrue("Expected cancel fallback success, got ${vendorVm.orderStatusUpdateState.value}", vendorVm.orderStatusUpdateState.value is NetworkResult.Success)
+        assertEquals(OrderStatus.CANCELLED, (vendorVm.orderStatusUpdateState.value as NetworkResult.Success).data.status)
+        strictVendorOrderBackend = false
+    }
+
+    @Test
+    fun `seller ratings route through seller_ratings php for delivered and multi-seller orders with create fallback`() = runBlocking {
+        container.sessionPreferences.saveServerConfig(baseUrl, 15)
+        sellerRatingsRequiresCreateAction = true
+        storedSellerRatings.clear()
+        recordedRequests.clear()
+
+        val vmStore = androidx.lifecycle.ViewModelStore()
+        val clientVm = androidx.lifecycle.ViewModelProvider(
+            vmStore,
+            ClientViewModel.factory(container)
+        )[ClientViewModel::class.java]
+        try {
+            clientVm.bindClientUser(60L)
+            val deliveredMultiSeller = Order(
+                id = 990L,
+                orderNumber = "ORD-990",
+                sellerId = 201L,
+                sellerName = "متجر النخبة",
+                totalAmount = 300000.0,
+                status = OrderStatus.DELIVERED,
+                canRate = false,
+                isRated = false,
+                createdAt = "2026-12-10 10:00:00",
+                items = listOf(
+                    OrderItem(productId = 1L, productName = "لوح 550W", sellerId = 201L, sellerName = "متجر النخبة", quantity = 1, unitPrice = 180000.0),
+                    OrderItem(productId = 2L, productName = "بطارية", sellerId = 202L, sellerName = "متجر الطاقة", quantity = 1, unitPrice = 120000.0)
+                )
+            )
+
+            // Rate first seller (201) -> hits seller_ratings.php with action=create fallback
+            clientVm.submitSellerRating(deliveredMultiSeller, 201L, "متجر النخبة", 5, "التزام ممتاز")
+            var attempts = 0
+            while ((clientVm.sellerRatingSubmitState.value == null || clientVm.sellerRatingSubmitState.value is NetworkResult.Loading) && attempts < 100) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue("Expected rating success for seller 201, got ${clientVm.sellerRatingSubmitState.value}", clientVm.sellerRatingSubmitState.value is NetworkResult.Success)
+            assertTrue(recordedRequests.any { it.contains("seller_ratings.php") })
+            assertTrue(recordedRequests.none { it.contains("/ratings.php") })
+
+            // Duplicate rating of same seller 201 is blocked locally
+            clientVm.clearSellerRatingSubmitState()
+            clientVm.submitSellerRating(deliveredMultiSeller, 201L, "متجر النخبة", 4, "مكرر")
+            assertTrue(clientVm.sellerRatingSubmitState.value is NetworkResult.Error)
+
+            // Second seller (202) in same DELIVERED order remains rateable independently
+            clientVm.clearSellerRatingSubmitState()
+            clientVm.submitSellerRating(deliveredMultiSeller, 202L, "متجر الطاقة", 4, "جيد جداً")
+            attempts = 0
+            while ((clientVm.sellerRatingSubmitState.value == null || clientVm.sellerRatingSubmitState.value is NetworkResult.Loading) && attempts < 100) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                kotlinx.coroutines.delay(25)
+                attempts++
+            }
+            assertTrue("Expected rating success for seller 202, got ${clientVm.sellerRatingSubmitState.value}", clientVm.sellerRatingSubmitState.value is NetworkResult.Success)
+            assertEquals(2, storedSellerRatings.size)
+        } finally {
+            sellerRatingsRequiresCreateAction = false
+            vmStore.clear()
+        }
+    }
+
     private fun handleApiRequest(exchange: HttpExchange) {
         val rawBody = exchange.requestBody.readBytes().toString(StandardCharsets.UTF_8)
         val path = exchange.requestURI.path
@@ -982,6 +1185,7 @@ class PhpIntegrationFlowTest {
             path.endsWith("maintenance.php") -> handleMaintenance(method, query, contentType, rawBody)
             path.endsWith("solar_designs.php") -> handleSolarDesigns(method, rawBody)
             path.endsWith("product_ratings.php") -> handleProductRatings(method, query, rawBody)
+            path.endsWith("seller_ratings.php") -> handleSellerRatings(method, query, rawBody)
             path.endsWith("ratings.php") -> handleRatings(method, query, rawBody)
             path.endsWith("notifications.php") -> handleNotifications(method, rawBody)
             path.endsWith("settings.php") -> handleSettings()
@@ -1262,7 +1466,16 @@ class PhpIntegrationFlowTest {
             "update_status" -> {
                 val existing = storedOrders.firstOrNull { it.optLong("id") == id }
                     ?: return Triple(404, JSONObject().put("ok", false).put("message", "الطلب غير موجود"), null)
-                existing.put("status", body.optString("status", existing.optString("status")))
+                val requestedStatus = body.optString("status", existing.optString("status"))
+                if (strictVendorOrderBackend) {
+                    if (requestedStatus == "completed") {
+                        return Triple(400, JSONObject().put("ok", false).put("message", "حالة الطلب غير مدعومة، استخدم delivered"), null)
+                    }
+                    if (requestedStatus == "cancelled") {
+                        return Triple(400, JSONObject().put("ok", false).put("message", "استخدم إجراء الإلغاء لإلغاء الطلب"), null)
+                    }
+                }
+                existing.put("status", requestedStatus)
                 Triple(200, JSONObject().put("ok", true).put("message", "تم تحديث حالة الطلب").put("data", existing), null)
             }
             "archive" -> {
@@ -1273,11 +1486,38 @@ class PhpIntegrationFlowTest {
                     Triple(200, JSONObject().put("ok", true).put("message", "تمت أرشفة الطلب").put("data", true), null)
                 }
             }
-            "delete", "cancel" -> {
+            "cancel" -> {
+                if (strictVendorOrderBackend) {
+                    val existing = storedOrders.firstOrNull { it.optLong("id") == id }
+                        ?: return Triple(404, JSONObject().put("ok", false).put("message", "الطلب غير موجود"), null)
+                    val reason = body.optString("cancellation_reason").ifBlank { body.optString("reason") }
+                    if (reason.isBlank()) {
+                        return Triple(400, JSONObject().put("ok", false).put("message", "يرجى ذكر سبب الإلغاء"), null)
+                    }
+                    existing.put("status", "cancelled")
+                    Triple(200, JSONObject().put("ok", true).put("message", "تم إلغاء الطلب").put("data", existing), null)
+                } else {
+                    storedOrders.removeAll { it.optLong("id") == id }
+                    Triple(200, JSONObject().put("ok", true).put("message", "تم إلغاء الطلب").put("data", true), null)
+                }
+            }
+            "delete" -> {
                 storedOrders.removeAll { it.optLong("id") == id }
                 Triple(200, JSONObject().put("ok", true).put("message", "تم حذف الطلب").put("data", true), null)
             }
-            else -> Triple(200, JSONObject().put("ok", true).put("data", JSONObject().put("id", 999)), null)
+            else -> {
+                val created = JSONObject()
+                    .put("id", 999)
+                    .put("order_number", "ORD-999")
+                    .put("status", "pending")
+                    .put("total_amount", 250000.0)
+                storedOrders.add(created)
+                if (simulateHttp500WithJsonOnCreate) {
+                    Triple(500, JSONObject().put("ok", true).put("order_id", 999).put("order_number", "ORD-999").put("status", "pending").put("message", "تم إنشاء الطلب"), null)
+                } else {
+                    Triple(200, JSONObject().put("ok", true).put("data", created), null)
+                }
+            }
         }
     }
 
@@ -1349,6 +1589,7 @@ class PhpIntegrationFlowTest {
                 val preferredDate = fields?.get("preferred_date") ?: body?.optString("preferred_date").orEmpty()
                 val notes = fields?.get("notes") ?: body?.optString("notes").orEmpty()
                 val imgUrl = if (fields != null) "uploads/install_img_77.png" else ""
+                val autoMode = body?.optBoolean("auto_assign", false) == true || fields?.get("auto_assign") == "1"
                 val item = JSONObject()
                     .put("id", 77)
                     .put("address", addr)
@@ -1357,12 +1598,18 @@ class PhpIntegrationFlowTest {
                     .put("phone", phone)
                     .put("preferred_date", preferredDate)
                     .put("notes", notes)
-                    .put("status", "pending")
+                    .put("status", if (autoMode && engId == null) "awaiting_assignment" else "pending")
+                    .put("assignment_mode", if (autoMode && engId == null) "auto" else "manual")
+                    .put("assignment_status", if (autoMode && engId == null) "awaiting_assignment" else "pending")
                     .put("image_url", imgUrl)
                 if (engId != null) item.put("preferred_engineer_id", engId)
                 storedInstallations.removeAll { it.optLong("id") == 77L }
                 storedInstallations.add(item)
-                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+                if (simulateHttp500WithJsonOnCreate) {
+                    Triple(500, JSONObject().put("ok", true).put("request_id", 77).put("assignment_status", item.optString("assignment_status")).put("status", item.optString("status")).put("message", "تم إرسال الطلب"), null)
+                } else {
+                    Triple(200, JSONObject().put("ok", true).put("data", item), null)
+                }
             }
             "update" -> {
                 if (rejectUpdateOnServices) {
@@ -1472,7 +1719,11 @@ class PhpIntegrationFlowTest {
                 if (engId != null) item.put("preferred_engineer_id", engId)
                 storedMaintenance.removeAll { it.optLong("id") == 88L }
                 storedMaintenance.add(item)
-                Triple(200, JSONObject().put("ok", true).put("data", item), null)
+                if (simulateHttp500WithJsonOnCreate) {
+                    Triple(500, JSONObject().put("ok", true).put("request_id", 88).put("issue_title", title).put("issue_description", desc).put("address", addr).put("message", "تم إرسال طلب الصيانة"), null)
+                } else {
+                    Triple(200, JSONObject().put("ok", true).put("data", item), null)
+                }
             }
         }
     }
@@ -1523,74 +1774,89 @@ class PhpIntegrationFlowTest {
         }
     }
 
-    private fun handleRatings(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
+    private fun handleSellerRatings(method: String, query: String, rawBody: String): Triple<Int, JSONObject, String?> {
         return if (method == "GET") {
             val sellerId = Regex("(?:^|&)seller_id=([^&]+)").find(query)?.groupValues?.get(1)?.toLongOrNull()
-            if (sellerId != null) {
-                val matching = storedSellerRatings.filter { it.optLong("seller_id") == sellerId }
-                val arr = JSONArray().apply { matching.forEach { put(it) } }
-                val avg = if (matching.isEmpty()) 0.0 else matching.map { it.optInt("stars") }.average()
-                Triple(
-                    200,
-                    JSONObject()
-                        .put("ok", true)
-                        .put(
-                            "data",
-                            JSONObject()
-                                .put("seller_id", sellerId)
-                                .put("seller_name", "متجر النخبة للطاقة")
-                                .put("rating_avg", avg)
-                                .put("rating_count", matching.size)
-                                .put("ratings", arr)
-                        ),
-                    null
-                )
-            } else {
-                Triple(405, JSONObject().put("ok", false).put("message", "Method GET not allowed"), null)
-            }
+                ?: return Triple(400, JSONObject().put("ok", false).put("message", "معرف البائع مطلوب"), null)
+            val matching = storedSellerRatings.filter { it.optLong("seller_id") == sellerId }
+            val arr = JSONArray().apply { matching.forEach { put(it) } }
+            val avg = if (matching.isEmpty()) 0.0 else matching.map { it.optInt("stars") }.average()
+            Triple(
+                200,
+                JSONObject()
+                    .put("ok", true)
+                    .put(
+                        "data",
+                        JSONObject()
+                            .put("seller_id", sellerId)
+                            .put("seller_name", "متجر النخبة للطاقة")
+                            .put("rating_avg", avg)
+                            .put("rating_count", matching.size)
+                            .put("ratings", arr)
+                    ),
+                null
+            )
         } else {
             val body = JSONObject(rawBody)
-            if (body.optString("action") == "rate_seller") {
-                val sellerId = body.optLong("seller_id")
-                val orderId = body.optLong("order_id")
-                val stars = body.optInt("stars")
-                assertTrue(sellerId > 0L)
-                assertTrue(orderId > 0L)
-                assertTrue(stars in 1..5)
-                val review = JSONObject()
-                    .put("id", storedSellerRatings.size + 1)
-                    .put("seller_id", sellerId)
-                    .put("order_id", orderId)
-                    .put("customer_name", "عميل")
-                    .put("stars", stars)
-                    .put("comment", body.optString("comment"))
-                    .put("created_at", "2026-12-10 12:00:00")
-                storedSellerRatings.add(review)
-                val matching = storedSellerRatings.filter { it.optLong("seller_id") == sellerId }
-                val avg = matching.map { it.optInt("stars") }.average()
-                Triple(
-                    200,
-                    JSONObject()
-                        .put("ok", true)
-                        .put("message", "تم حفظ تقييم البائع بنجاح")
-                        .put(
-                            "data",
-                            JSONObject()
-                                .put("id", review.getInt("id"))
-                                .put("seller_id", sellerId)
-                                .put("seller_name", "متجر النخبة للطاقة")
-                                .put("order_id", orderId)
-                                .put("stars", stars)
-                                .put("comment", body.optString("comment"))
-                                .put("rating_avg", avg)
-                                .put("rating_count", matching.size)
-                        ),
-                    null
-                )
-            } else {
-                assertTrue(body.has("request_id"))
-                Triple(200, JSONObject().put("ok", true).put("message", "تم حفظ التقييم"), null)
+            val action = body.optString("action")
+            if (sellerRatingsRequiresCreateAction && action == "rate_seller") {
+                return Triple(400, JSONObject().put("ok", false).put("message", "الإجراء غير مدعوم، استخدم action=create"), null)
             }
+            if (action != "rate_seller" && action != "create") {
+                return Triple(400, JSONObject().put("ok", false).put("message", "إجراء غير مدعوم"), null)
+            }
+            val sellerId = body.optLong("seller_id")
+            val orderId = body.optLong("order_id")
+            val stars = body.optInt("stars")
+            assertTrue(sellerId > 0L)
+            assertTrue(orderId > 0L)
+            assertTrue(stars in 1..5)
+            val duplicate = storedSellerRatings.any {
+                it.optLong("seller_id") == sellerId && it.optLong("order_id") == orderId
+            }
+            if (duplicate) {
+                return Triple(400, JSONObject().put("ok", false).put("message", "تم تقييم هذا البائع لهذا الطلب مسبقاً"), null)
+            }
+            val review = JSONObject()
+                .put("id", storedSellerRatings.size + 1)
+                .put("seller_id", sellerId)
+                .put("order_id", orderId)
+                .put("customer_name", "عميل")
+                .put("stars", stars)
+                .put("comment", body.optString("comment"))
+                .put("created_at", "2026-12-10 12:00:00")
+            storedSellerRatings.add(review)
+            val matching = storedSellerRatings.filter { it.optLong("seller_id") == sellerId }
+            val avg = matching.map { it.optInt("stars") }.average()
+            Triple(
+                200,
+                JSONObject()
+                    .put("ok", true)
+                    .put("message", "تم حفظ تقييم البائع بنجاح")
+                    .put(
+                        "data",
+                        JSONObject()
+                            .put("id", review.getInt("id"))
+                            .put("seller_id", sellerId)
+                            .put("seller_name", "متجر النخبة للطاقة")
+                            .put("order_id", orderId)
+                            .put("stars", stars)
+                            .put("comment", body.optString("comment"))
+                            .put("rating_avg", avg)
+                            .put("rating_count", matching.size)
+                    ),
+                null
+            )
+        }
+    }
+
+    private fun handleRatings(method: String, @Suppress("UNUSED_PARAMETER") query: String, rawBody: String): Triple<Int, JSONObject, String?> {
+        return if (method == "GET") {
+            Triple(405, JSONObject().put("ok", false).put("message", "Method GET not allowed"), null)
+        } else {
+            val body = JSONObject(rawBody)
+            assertTrue(body.has("request_id"))
+            Triple(200, JSONObject().put("ok", true).put("message", "تم حفظ التقييم"), null)
         }
     }
 

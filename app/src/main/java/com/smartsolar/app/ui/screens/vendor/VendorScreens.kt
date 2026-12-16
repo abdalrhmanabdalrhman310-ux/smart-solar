@@ -797,46 +797,47 @@ fun VendorOrdersScreen(
     }
 
     inspectedOrder?.let { order ->
+        val freshOrder = (ordersState as? NetworkResult.Success)?.data?.firstOrNull { it.id == order.id } ?: order
         val isUpdatingStatus = statusUpdateState is NetworkResult.Loading
         AlertDialog(
             onDismissRequest = {
                 vendorViewModel.clearOrderStatusUpdateState()
                 inspectedOrder = null
             },
-            title = { Text("تفاصيل الطلب ${order.orderNumber}") },
+            title = { Text("تفاصيل الطلب ${freshOrder.orderNumber}") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OrderStatusBadge(order.status)
-                    val orderDate = YemenLocaleUtils.formatServerDateTime(order.createdAt)
+                    OrderStatusBadge(freshOrder.status)
+                    val orderDate = YemenLocaleUtils.formatServerDateTime(freshOrder.createdAt)
                     if (orderDate.isNotBlank()) {
                         Text("تاريخ الطلب: $orderDate", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                     }
-                    if (order.clientName.isNotBlank()) {
-                        Text("العميل: ${order.clientName}")
+                    if (freshOrder.clientName.isNotBlank()) {
+                        Text("العميل: ${freshOrder.clientName}")
                     }
-                    if (order.clientPhone.isNotBlank()) {
-                        Text("الهاتف: ${order.clientPhone}")
+                    if (freshOrder.clientPhone.isNotBlank()) {
+                        Text("الهاتف: ${freshOrder.clientPhone}")
                     }
-                    if (order.shippingAddress.isNotBlank()) {
-                        Text("العنوان: ${order.shippingAddress}")
+                    if (freshOrder.shippingAddress.isNotBlank()) {
+                        Text("العنوان: ${freshOrder.shippingAddress}")
                     }
-                    if (order.notes.isNotBlank()) {
-                        Text("ملاحظات: ${order.notes}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                    if (freshOrder.notes.isNotBlank()) {
+                        Text("ملاحظات: ${freshOrder.notes}", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                     }
-                    if (order.cancellationStatus != CancellationRequestStatus.NONE) {
+                    if (freshOrder.cancellationStatus != CancellationRequestStatus.NONE) {
                         CancellationStatusBanner(
-                            status = order.cancellationStatus,
-                            reason = order.cancellationReason,
-                            adminNote = order.cancellationAdminNote,
-                            requestedAt = order.cancellationRequestedAt,
-                            decidedAt = order.cancellationDecidedAt
+                            status = freshOrder.cancellationStatus,
+                            reason = freshOrder.cancellationReason,
+                            adminNote = freshOrder.cancellationAdminNote,
+                            requestedAt = freshOrder.cancellationRequestedAt,
+                            decidedAt = freshOrder.cancellationDecidedAt
                         )
                     }
                     HorizontalDivider(color = SolarBorderLight)
-                    order.items.forEach { item ->
+                    freshOrder.items.forEach { item ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -847,26 +848,34 @@ fun VendorOrdersScreen(
                     }
                     HorizontalDivider(color = SolarBorderLight)
                     Text(
-                        "الإجمالي: ${YemenLocaleUtils.formatYer(order.effectiveSellerTotal)}",
+                        "الإجمالي: ${YemenLocaleUtils.formatYer(freshOrder.effectiveSellerTotal)}",
                         style = MaterialTheme.typography.titleMedium,
                         color = SolarGreenPrimary
                     )
                     HorizontalDivider(color = SolarBorderLight)
                     Text("تغيير حالة الطلب:", style = MaterialTheme.typography.titleSmall)
+                    if (freshOrder.status.isTerminalForVendor) {
+                        Text(
+                            text = "تم إغلاق هذا الطلب بحالة «${freshOrder.status.arabicLabel}» ولا يمكن تعديل حالته بعد ذلك.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SolarTextSecondary
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         vendorControllableStatuses.forEach { statusOption ->
-                            val isSelected = order.status == statusOption
+                            val isSelected = freshOrder.status == statusOption
+                            val canSelect = isSelected || freshOrder.canVendorTransitionTo(statusOption)
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
                                     if (!isSelected) {
-                                        vendorViewModel.updateOrderStatus(order, statusOption)
+                                        vendorViewModel.updateOrderStatus(freshOrder, statusOption)
                                     }
                                 },
-                                enabled = !isUpdatingStatus,
+                                enabled = !isUpdatingStatus && canSelect,
                                 label = { Text(statusOption.arabicLabel) },
                                 modifier = Modifier.testTag("vendor_order_status_${statusOption.apiValue}"),
                                 colors = FilterChipDefaults.filterChipColors(

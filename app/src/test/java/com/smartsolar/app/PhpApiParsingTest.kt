@@ -690,7 +690,7 @@ class PhpApiParsingTest {
               ]
             }
         """.trimIndent()
-        val sellerNorm = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/ratings.php?seller_id=52", sellerRatingsRaw)
+        val sellerNorm = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/seller_ratings.php?seller_id=52", sellerRatingsRaw)
         val sellerParsed = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.SellerRatingsPayloadDto>>(
             Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.SellerRatingsPayloadDto::class.java)
         ).fromJson(sellerNorm)
@@ -746,6 +746,106 @@ class PhpApiParsingTest {
         val recovered = NetworkClientFactory.extractTrailingJsonIfValid(
             "<br /><b>Warning</b>: Undefined index in installations.php<br />{\"ok\":true,\"data\":[]}"
         )
-        assertEquals("""{"ok":true,"data":[]}""", recovered)
+        assertEquals("{\"ok\":true,\"data\":[]}", recovered)
+    }
+
+    @Test
+    fun `recovers flat PHP JSON envelopes on create responses and rejects error or session_expired envelopes`() {
+        val flatOrderJson = """{"ok":true,"order_id":"901","order_number":"ORD-901","status":"pending","message":"تم إنشاء الطلب"}"""
+        assertTrue(NetworkClientFactory.isJsonSuccessEnvelope(flatOrderJson))
+        val normOrder = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/orders.php", flatOrderJson)
+        val parsedOrder = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.OrderDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.OrderDto::class.java)
+        ).fromJson(normOrder)
+        assertTrue(parsedOrder?.isOperationSuccess() == true)
+        assertEquals(901L, parsedOrder?.data?.id)
+        assertEquals("ORD-901", parsedOrder?.data?.orderNumber)
+
+        val flatInstallJson = """{"success":1,"request_id":"412","request_number":"INS-412","status":"awaiting_assignment","assignment_mode":"auto"}"""
+        assertTrue(NetworkClientFactory.isJsonSuccessEnvelope(flatInstallJson))
+        val normInstall = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/installations.php", flatInstallJson)
+        val parsedInstall = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTaskDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTaskDto::class.java)
+        ).fromJson(normInstall)
+        assertTrue(parsedInstall?.isOperationSuccess() == true)
+        assertEquals(412L, parsedInstall?.data?.id)
+        assertEquals("INS-412", parsedInstall?.data?.requestNumber)
+
+        val flatMaintJson = """{"ok":true,"request_id":"512","issue_title":"عطل بطارية","status":"pending"}"""
+        val normMaint = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/maintenance.php", flatMaintJson)
+        val parsedMaint = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.ServiceTaskDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.ServiceTaskDto::class.java)
+        ).fromJson(normMaint)
+        assertEquals(512L, parsedMaint?.data?.id)
+        assertEquals("عطل بطارية", parsedMaint?.data?.issueTitle)
+
+        assertFalse(NetworkClientFactory.isJsonSuccessEnvelope("""{"ok":false,"message":"فشل"}"""))
+        assertFalse(NetworkClientFactory.isJsonSuccessEnvelope("""{"ok":true,"session_expired":true}"""))
+        assertFalse(NetworkClientFactory.isJsonSuccessEnvelope("<br /><b>Fatal error</b>: Uncaught Exception"))
+    }
+
+    @Test
+    fun `enforces vendor order stage transitions and supports delivered and multi-seller ratings`() {
+        val processingOrder = com.smartsolar.app.domain.model.Order(
+            id = 400L,
+            orderNumber = "ORD-400",
+            totalAmount = 50000.0,
+            status = com.smartsolar.app.domain.model.OrderStatus.PROCESSING,
+            createdAt = "2026-12-10 10:00:00"
+        )
+        assertFalse(processingOrder.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.PENDING))
+        assertFalse(processingOrder.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.CONFIRMED))
+        assertTrue(processingOrder.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.SHIPPED))
+        assertTrue(processingOrder.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.DELIVERED))
+        assertTrue(processingOrder.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.COMPLETED))
+        assertTrue(processingOrder.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.CANCELLED))
+        assertTrue(processingOrder.vendorTransitionBlockedReason(com.smartsolar.app.domain.model.OrderStatus.PENDING).contains("إرجاع"))
+
+        val terminalCompleted = processingOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.COMPLETED)
+        assertTrue(terminalCompleted.status.isTerminalForVendor)
+        assertFalse(terminalCompleted.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.SHIPPED))
+        assertFalse(terminalCompleted.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.CANCELLED))
+
+        val terminalCancelled = processingOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.CANCELLED)
+        assertTrue(terminalCancelled.status.isTerminalForVendor)
+        assertFalse(terminalCancelled.canVendorTransitionTo(com.smartsolar.app.domain.model.OrderStatus.PROCESSING))
+
+        val deliveredMultiSellerOrder = com.smartsolar.app.domain.model.Order(
+            id = 401L,
+            orderNumber = "ORD-401",
+            sellerId = 10L,
+            sellerName = "متجر النور",
+            totalAmount = 150000.0,
+            status = com.smartsolar.app.domain.model.OrderStatus.DELIVERED,
+            canRate = false,
+            isRated = false,
+            ratedSellerIds = setOf(10L),
+            createdAt = "2026-12-10 10:00:00",
+            items = listOf(
+                com.smartsolar.app.domain.model.OrderItem(
+                    productId = 1L,
+                    productName = "لوح 550W",
+                    sellerId = 10L,
+                    sellerName = "متجر النور",
+                    quantity = 1,
+                    unitPrice = 80000.0
+                ),
+                com.smartsolar.app.domain.model.OrderItem(
+                    productId = 2L,
+                    productName = "منظم شحن",
+                    sellerId = 20L,
+                    sellerName = "مؤسسة الشمس",
+                    quantity = 1,
+                    unitPrice = 70000.0
+                )
+            )
+        )
+        assertTrue(deliveredMultiSellerOrder.canRateSeller)
+        val targets = deliveredMultiSellerOrder.sellerTargets()
+        assertEquals(2, targets.size)
+        assertTrue(targets.first { it.sellerId == 10L }.isRated)
+        assertFalse(targets.first { it.sellerId == 20L }.isRated)
+        assertFalse(deliveredMultiSellerOrder.canRateSellerFor(10L))
+        assertTrue(deliveredMultiSellerOrder.canRateSellerFor(20L))
     }
 }

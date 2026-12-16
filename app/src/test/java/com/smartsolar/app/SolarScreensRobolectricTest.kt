@@ -2,6 +2,8 @@ package com.smartsolar.app
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -26,6 +28,7 @@ import com.smartsolar.app.ui.screens.client.SolarCalculatorScreen
 import com.smartsolar.app.ui.screens.onboarding.PendingApprovalScreen
 import com.smartsolar.app.ui.screens.onboarding.WelcomeScreen
 import com.smartsolar.app.ui.screens.settings.ServerSettingsScreen
+import com.smartsolar.app.ui.screens.vendor.VendorOrdersScreen
 import com.smartsolar.app.ui.screens.vendor.VendorProductFormScreen
 import com.smartsolar.app.ui.theme.SmartSolarTheme
 import com.smartsolar.app.ui.viewmodel.AppSessionViewModel
@@ -261,6 +264,18 @@ class SolarScreensRobolectricTest {
                           "shipping_address": "عدن",
                           "created_at": "2026-12-03 11:00:00",
                           "items": []
+                        },
+                        {
+                          "id": 104,
+                          "order_number": "ORD-104",
+                          "total_amount": 180000,
+                          "status": "delivered",
+                          "shipping_address": "صنعاء - السبعين",
+                          "created_at": "2026-12-04 12:00:00",
+                          "items": [
+                            {"product_id": 57, "product_name": "لوح 600 واط", "seller_id": 50, "seller_name": "متجر الشمس", "quantity": 1, "unit_price": 100000, "subtotal": 100000},
+                            {"product_id": 58, "product_name": "بطارية جيل", "seller_id": 60, "seller_name": "متجر الأمل", "quantity": 1, "unit_price": 80000, "subtotal": 80000}
+                          ]
                         }
                       ]
                     }
@@ -302,11 +317,13 @@ class SolarScreensRobolectricTest {
             }
             composeTestRule.waitForIdle()
 
-            // Completed order 101 has rate seller CTA and NO hide button; pending 102 has edit and NO hide; cancelled 103 has hide button
+            // Completed order 101 has rate seller CTA and NO hide button; pending 102 has edit and NO hide; cancelled 103 has hide button; delivered multi-seller 104 has per-seller rating CTAs
             composeTestRule.onNodeWithTag("rate_seller_button_101").assertIsDisplayed()
             assertTrue(composeTestRule.onAllNodesWithTag("hide_order_button_101").fetchSemanticsNodes().isEmpty())
             assertTrue(composeTestRule.onAllNodesWithTag("hide_order_button_102").fetchSemanticsNodes().isEmpty())
             composeTestRule.onNodeWithTag("hide_order_button_103").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("rate_seller_button_104_50").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("rate_seller_button_104_60").performScrollTo().assertIsDisplayed()
 
             // Inspect completed order -> shows rate product CTA
             composeTestRule.onNodeWithTag("track_order_button_101").performScrollTo().performClick()
@@ -519,10 +536,10 @@ class SolarScreensRobolectricTest {
     }
 
     @Test
-    fun `seller ratings screen displays seller summary and reviews from ratings php`() {
+    fun `seller ratings screen displays seller summary and reviews from seller_ratings php`() {
         val (server, baseUrl) = startLocalJsonServer { path ->
             when {
-                path.endsWith("ratings.php") -> """
+                path.endsWith("seller_ratings.php") -> """
                     {
                       "ok": true,
                       "seller_id": 50,
@@ -589,6 +606,78 @@ class SolarScreensRobolectricTest {
         composeTestRule.onNodeWithTag("vendor_product_warranty_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("vendor_product_status_available").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("vendor_product_status_unavailable").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `vendor orders screen blocks backwards transitions and locks terminal orders`() {
+        val (server, baseUrl) = startLocalJsonServer { path ->
+            when {
+                path.endsWith("orders.php") -> """
+                    {
+                      "ok": true,
+                      "data": [
+                        {
+                          "id": 301,
+                          "order_number": "ORD-301",
+                          "customer_name": "عميل نشط",
+                          "total_amount": 95000,
+                          "status": "processing",
+                          "items": [{"product_id": 10, "product_name": "لوح 550W", "quantity": 1, "unit_price": 95000, "subtotal": 95000}]
+                        },
+                        {
+                          "id": 302,
+                          "order_number": "ORD-302",
+                          "customer_name": "عميل مكتمل",
+                          "total_amount": 120000,
+                          "status": "completed",
+                          "items": [{"product_id": 11, "product_name": "انفرتر 3KW", "quantity": 1, "unit_price": 120000, "subtotal": 120000}]
+                        }
+                      ]
+                    }
+                """.trimIndent()
+                else -> """{"ok": true, "data": []}"""
+            }
+        }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val container = AppContainer(app)
+        try {
+            runBlocking { container.sessionPreferences.saveServerConfig(baseUrl, 15) }
+            val vendorVm = VendorViewModel(container.catalogRepository)
+
+            composeTestRule.setContent {
+                SmartSolarTheme {
+                    VendorOrdersScreen(
+                        vendorViewModel = vendorVm,
+                        onOpenServerSettings = {}
+                    )
+                }
+            }
+
+            composeTestRule.waitUntil(timeoutMillis = 5_000) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                composeTestRule.onAllNodesWithTag("vendor_order_card_301").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.waitForIdle()
+
+            // Processing order 301 -> disables backwards "pending", enables forward "shipped" & "completed"
+            composeTestRule.onNodeWithTag("vendor_order_card_301").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("vendor_order_status_pending").performScrollTo().assertIsNotEnabled()
+            composeTestRule.onNodeWithTag("vendor_order_status_shipped").performScrollTo().assertIsEnabled()
+            composeTestRule.onNodeWithTag("vendor_order_status_completed").performScrollTo().assertIsEnabled()
+            composeTestRule.onNodeWithText("إغلاق").performClick()
+            composeTestRule.waitForIdle()
+
+            // Completed order 302 -> shows terminal lock note and disables stage transitions
+            composeTestRule.onNodeWithTag("vendor_order_card_302").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText("تم إغلاق هذا الطلب", substring = true).assertIsDisplayed()
+            composeTestRule.onNodeWithTag("vendor_order_status_shipped").performScrollTo().assertIsNotEnabled()
+            composeTestRule.onNodeWithText("إغلاق").performClick()
+        } finally {
+            server.stop(0)
+            runBlocking { container.sessionPreferences.resetServerConfigToDefault() }
+        }
     }
 
     private fun startLocalJsonServer(responder: (String) -> String): Pair<HttpServer, String> {

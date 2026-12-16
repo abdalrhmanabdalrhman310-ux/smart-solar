@@ -126,6 +126,19 @@ enum class OrderStatus(val apiValue: String, val arabicLabel: String) {
     val isFinished: Boolean
         get() = this == DELIVERED || this == COMPLETED
 
+    val isTerminalForVendor: Boolean
+        get() = this == DELIVERED || this == COMPLETED || this == CANCELLED
+
+    val vendorStageOrder: Int
+        get() = when (this) {
+            PENDING -> 0
+            CONFIRMED -> 1
+            PROCESSING -> 2
+            SHIPPED -> 3
+            DELIVERED, COMPLETED -> 4
+            CANCELLED -> -1
+        }
+
     val isCancellableByClient: Boolean
         get() = !isFinished && this != CANCELLED
 
@@ -156,6 +169,12 @@ data class OrderItem(
     val imageUrl: String = ""
 )
 
+data class OrderSellerTarget(
+    val sellerId: Long,
+    val sellerName: String,
+    val isRated: Boolean = false
+)
+
 data class Order(
     val id: Long,
     val orderNumber: String,
@@ -172,6 +191,7 @@ data class Order(
     val rawStatus: String = status.apiValue,
     val canRate: Boolean? = null,
     val isRated: Boolean = false,
+    val ratedSellerIds: Set<Long> = emptySet(),
     val createdAt: String,
     val updatedAt: String = "",
     val reviewedAt: String = "",
@@ -198,11 +218,77 @@ data class Order(
             items.firstNotNullOfOrNull { it.sellerName.takeIf(String::isNotBlank) }.orEmpty()
         }
 
+    fun sellerTargets(
+        locallyRatedOrderSellerKeys: Set<String> = emptySet(),
+        locallyRatedOrderIds: Set<Long> = emptySet()
+    ): List<OrderSellerTarget> {
+        val rawPairs = mutableListOf<Pair<Long, String>>()
+        items.forEach { item ->
+            if (item.sellerId > 0L) {
+                val existingIdx = rawPairs.indexOfFirst { it.first == item.sellerId }
+                if (existingIdx < 0) {
+                    rawPairs.add(item.sellerId to item.sellerName)
+                } else if (rawPairs[existingIdx].second.isBlank() && item.sellerName.isNotBlank()) {
+                    rawPairs[existingIdx] = item.sellerId to item.sellerName
+                }
+            }
+        }
+        if (rawPairs.isEmpty() && sellerId > 0L) {
+            rawPairs.add(sellerId to sellerName)
+        } else if (rawPairs.size == 1 && rawPairs[0].second.isBlank() && sellerName.isNotBlank()) {
+            rawPairs[0] = rawPairs[0].first to sellerName
+        }
+        val singleSeller = rawPairs.size <= 1
+        return rawPairs.map { (sid, sname) ->
+            val key = "${id}_${sid}"
+            val rated = sid in ratedSellerIds ||
+                key in locallyRatedOrderSellerKeys ||
+                (singleSeller && (isRated || id in locallyRatedOrderIds)) ||
+                (!singleSeller && isRated && ratedSellerIds.isEmpty())
+            OrderSellerTarget(
+                sellerId = sid,
+                sellerName = sname.ifBlank { if (singleSeller) sellerName else "بائع #$sid" },
+                isRated = rated
+            )
+        }
+    }
+
+    fun canRateSellerFor(
+        targetSellerId: Long,
+        locallyRatedOrderSellerKeys: Set<String> = emptySet(),
+        locallyRatedOrderIds: Set<Long> = emptySet()
+    ): Boolean {
+        if (status == OrderStatus.CANCELLED || targetSellerId <= 0L) return false
+        if (!(canRate == true || status.isFinished)) return false
+        val target = sellerTargets(locallyRatedOrderSellerKeys, locallyRatedOrderIds)
+            .firstOrNull { it.sellerId == targetSellerId }
+            ?: return !isRated && id !in locallyRatedOrderIds && "${id}_${targetSellerId}" !in locallyRatedOrderSellerKeys
+        return !target.isRated
+    }
+
     val canRateSeller: Boolean
-        get() = !isRated &&
-            status != OrderStatus.CANCELLED &&
-            effectiveSellerId > 0L &&
-            (canRate == true || (canRate == null && status == OrderStatus.COMPLETED))
+        get() = status != OrderStatus.CANCELLED &&
+            (canRate == true || status.isFinished) &&
+            sellerTargets().any { !it.isRated }
+
+    fun canVendorTransitionTo(target: OrderStatus): Boolean {
+        if (status == target) return false
+        if (status.isTerminalForVendor) return false
+        if (target == OrderStatus.PENDING) return false
+        if (target == OrderStatus.CANCELLED) return true
+        return target.vendorStageOrder >= status.vendorStageOrder
+    }
+
+    fun vendorTransitionBlockedReason(target: OrderStatus): String {
+        return when {
+            status == target -> "الطلب بالفعل في حالة ${target.arabicLabel}."
+            status.isTerminalForVendor -> "تم إغلاق الطلب بحالة ${status.arabicLabel} ولا يمكن تعديل حالته بعد ذلك."
+            target == OrderStatus.PENDING -> "لا يمكن إرجاع الطلب إلى حالة \"تم استلام الطلب\" بعد تقدمه."
+            target.vendorStageOrder < status.vendorStageOrder ->
+                "لا يمكن إرجاع الطلب من حالة ${status.arabicLabel} إلى ${target.arabicLabel}."
+            else -> ""
+        }
+    }
 
     val canRequestCancellation: Boolean
         get() = status.isCancellableByClient &&
