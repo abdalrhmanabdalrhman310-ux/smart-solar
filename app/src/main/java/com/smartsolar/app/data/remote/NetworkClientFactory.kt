@@ -785,7 +785,9 @@ class NetworkClientFactory(
                                     listOf(
                                         "total_sales", "average_rating", "rating_avg",
                                         "ratings_count", "rating_count", "unread_count",
-                                        "seller_id", "seller_name", "store_name", "product_id"
+                                        "seller_id", "seller_name", "store_name", "product_id",
+                                        "new_orders_count", "processing_orders_count", "completed_orders_count",
+                                        "gross_profit", "total_commission", "net_dues", "transactions"
                                     ).forEach { metaKey ->
                                         if (mutableObj.containsKey(metaKey)) {
                                             wrapper[metaKey] = mutableObj[metaKey]
@@ -837,13 +839,14 @@ class NetworkClientFactory(
                                     path.endsWith(PhpEndpointContract.FILE_INSTALLATIONS) ||
                                     path.endsWith(PhpEndpointContract.FILE_MAINTENANCE) ||
                                     path.endsWith(PhpEndpointContract.FILE_SELLER_RATINGS) ||
+                                    path.endsWith(PhpEndpointContract.FILE_PRODUCT_RATINGS) ||
                                     path.endsWith(PhpEndpointContract.FILE_RATINGS)
                                 ) {
                                     val flatEntityKeys = setOf(
                                         "id", "order_id", "request_id", "order_number", "request_number",
                                         "engineer_id", "engineer_name", "assignment_status",
-                                        "seller_id", "seller_name", "rating_avg", "average_rating",
-                                        "rating_count", "ratings_count"
+                                        "seller_id", "seller_name", "product_id", "stars", "rating",
+                                        "rating_avg", "average_rating", "rating_count", "ratings_count"
                                     )
                                     if (flatEntityKeys.any { mutableObj.containsKey(it) }) {
                                         val envelopeKeys = setOf(

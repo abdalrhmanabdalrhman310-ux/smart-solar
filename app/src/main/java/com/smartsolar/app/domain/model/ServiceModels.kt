@@ -37,7 +37,24 @@ data class EngineerProfile(
     val availability: EngineerAvailability = EngineerAvailability.AVAILABLE,
     val activeTasksCount: Int = 0,
     val lastAssignedAt: String = "",
+    val totalEarnings: Double? = null,
+    val commissionDeducted: Double? = null,
+    val netDue: Double? = null,
+    val rejectedTasksCount: Int = 0,
+    val duesHistory: List<EngineerDueEntry> = emptyList(),
     val ratings: List<EngineerRating> = emptyList()
+)
+
+data class EngineerDueEntry(
+    val id: Long = 0L,
+    val requestId: Long? = null,
+    val serviceType: String = "",
+    val description: String = "",
+    val grossFee: Double? = null,
+    val commissionAmount: Double? = null,
+    val netDue: Double? = null,
+    val status: String = "",
+    val createdAt: String = ""
 )
 
 data class EngineerRating(
@@ -53,13 +70,18 @@ data class EngineerRating(
 )
 
 enum class TaskStatus(val apiValue: String, val arabicLabel: String) {
-    PENDING("pending", "قيد الانتظار"),
+    PENDING("pending", "جديد / قيد الانتظار"),
     UNDER_REVIEW("under_review", "قيد مراجعة الطلب"),
     AWAITING_ASSIGNMENT("awaiting_assignment", "بانتظار تعيين مهندس"),
-    ASSIGNED("assigned", "تم تعيين المهندس"),
-    ACCEPTED("accepted", "قبل المهندس المهمة"),
-    IN_PROGRESS("in_progress", "بدأ تنفيذ العمل"),
-    COMPLETED("completed", "تم إكمال العمل"),
+    ASSIGNED("assigned", "تم التعيين (بانتظار القبول)"),
+    ACCEPTED("accepted", "تم قبول المهمة"),
+    IN_PROGRESS("in_progress", "قيد التنفيذ"),
+    REPORT_SUBMITTED("report_submitted", "تم إرسال تقرير الإنجاز"),
+    AWAITING_ADMIN_APPROVAL("awaiting_admin_approval", "بانتظار موافقة الإدارة"),
+    ADMIN_APPROVED("admin_approved", "معتمد من الإدارة"),
+    AWAITING_CLIENT_CONFIRMATION("awaiting_client_confirmation", "بانتظار تأكيد العميل"),
+    COMPLETED("completed", "مكتمل"),
+    REJECTED("rejected", "مرفوض من المهندس"),
     CANCELLED("cancelled", "ملغي");
 
     val isEditableByClient: Boolean
@@ -76,11 +98,16 @@ enum class TaskStatus(val apiValue: String, val arabicLabel: String) {
             return when (value?.trim()?.lowercase()) {
                 "under_review", "reviewing", "reviewed", "قيد المراجعة", "قيد مراجعة الطلب" -> UNDER_REVIEW
                 "awaiting_assignment", "waiting_assignment", "no_engineer_available", "انتظار التعيين", "بانتظار تعيين مهندس" -> AWAITING_ASSIGNMENT
-                "assigned", "engineer_assigned", "تم التعيين", "تم تعيين المهندس" -> ASSIGNED
-                "accepted", "engineer_accepted", "approved", "مقبول", "قبل المهندس المهمة" -> ACCEPTED
+                "assigned", "engineer_assigned", "awaiting_acceptance", "تم التعيين", "تم تعيين المهندس" -> ASSIGNED
+                "accepted", "engineer_accepted", "approved", "waiting_to_start", "مقبول", "قبل المهندس المهمة" -> ACCEPTED
                 "in_progress", "working", "active", "قيد التنفيذ", "بدأ تنفيذ العمل" -> IN_PROGRESS
+                "report_submitted", "report_sent", "تم إرسال التقرير" -> REPORT_SUBMITTED
+                "awaiting_admin_approval", "pending_admin_approval", "pending_review", "بانتظار موافقة الإدارة" -> AWAITING_ADMIN_APPROVAL
+                "admin_approved", "approved_by_admin", "معتمد من الإدارة" -> ADMIN_APPROVED
+                "awaiting_client_confirmation", "pending_client_confirmation", "بانتظار تأكيد العميل" -> AWAITING_CLIENT_CONFIRMATION
                 "completed", "done", "finished", "resolved", "مكتمل", "تم إكمال العمل" -> COMPLETED
-                "cancelled", "canceled", "rejected", "ملغي" -> CANCELLED
+                "rejected", "engineer_rejected", "declined", "مرفوض" -> REJECTED
+                "cancelled", "canceled", "ملغي" -> CANCELLED
                 else -> PENDING
             }
         }
@@ -174,8 +201,28 @@ data class ServiceTask(
     val cancellationRequestedAt: String = "",
     val cancellationDecidedAt: String = "",
     val isRated: Boolean = false,
-    val canAccept: Boolean = true
+    val canAccept: Boolean = true,
+    val beforeImages: List<String> = emptyList(),
+    val afterImages: List<String> = emptyList(),
+    val executionDate: String = "",
+    val reportStatus: String = "",
+    val reportSubmittedAt: String = "",
+    val adminApprovedAt: String = "",
+    val clientConfirmedAt: String = "",
+    val canConfirmCompletionFromServer: Boolean? = null,
+    val requiresPhotos: Boolean = false,
+    val engineerFee: Double? = null,
+    val commissionDeducted: Double? = null,
+    val netDue: Double? = null,
+    val rejectionReason: String = ""
 ) {
+    val canConfirmCompletion: Boolean
+        get() = status != TaskStatus.CANCELLED &&
+            status != TaskStatus.COMPLETED &&
+            status != TaskStatus.REJECTED &&
+            (canConfirmCompletionFromServer == true ||
+                status == TaskStatus.AWAITING_CLIENT_CONFIRMATION ||
+                status == TaskStatus.ADMIN_APPROVED)
     val isAwaitingEngineerAssignment: Boolean
         get() = status == TaskStatus.AWAITING_ASSIGNMENT ||
             assignmentStatus.equals("awaiting_assignment", ignoreCase = true) ||
@@ -215,43 +262,65 @@ data class ServiceTask(
             }.orEmpty()
 
         val hasAssignedEngineer = (engineerId != null && engineerId > 0L) || engineerName.isNotBlank() ||
-            status in setOf(TaskStatus.ASSIGNED, TaskStatus.ACCEPTED, TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED)
+            status in setOf(
+                TaskStatus.ASSIGNED,
+                TaskStatus.ACCEPTED,
+                TaskStatus.IN_PROGRESS,
+                TaskStatus.REPORT_SUBMITTED,
+                TaskStatus.AWAITING_ADMIN_APPROVAL,
+                TaskStatus.ADMIN_APPROVED,
+                TaskStatus.AWAITING_CLIENT_CONFIRMATION,
+                TaskStatus.COMPLETED
+            )
 
         val currentStageIndex = when {
-            status == TaskStatus.CANCELLED -> -1
-            status == TaskStatus.COMPLETED -> 5
-            status == TaskStatus.IN_PROGRESS -> 4
+            status == TaskStatus.CANCELLED || status == TaskStatus.REJECTED -> -1
+            status == TaskStatus.COMPLETED -> 10
+            status == TaskStatus.AWAITING_CLIENT_CONFIRMATION -> 9
+            status == TaskStatus.ADMIN_APPROVED -> 8
+            status == TaskStatus.AWAITING_ADMIN_APPROVAL -> 7
+            status == TaskStatus.REPORT_SUBMITTED -> 6
+            status == TaskStatus.IN_PROGRESS -> 5
+            status == TaskStatus.ACCEPTED && executionDate.isNotBlank() -> 4
             status == TaskStatus.ACCEPTED -> 3
-            status == TaskStatus.ASSIGNED || (hasAssignedEngineer && status in setOf(TaskStatus.PENDING, TaskStatus.UNDER_REVIEW)) -> 2
-            status == TaskStatus.AWAITING_ASSIGNMENT -> 2
+            status == TaskStatus.ASSIGNED && hasAssignedEngineer -> 2
+            status == TaskStatus.AWAITING_ASSIGNMENT -> 1
             status == TaskStatus.UNDER_REVIEW -> 1
             else -> 0
         }
 
-        val completedTs = completedAt.ifBlank { histTimestamp("completed", "resolved") }
-        val startedTs = startedAt.ifBlank { histTimestamp("in_progress", "working") }
-        val acceptedTs = acceptedAt.ifBlank { histTimestamp("accepted", "engineer_accepted") }
+        val newTs = createdAt.ifBlank { histTimestamp("pending", "submitted", "new") }
         val assignedTs = assignedAt.ifBlank { histTimestamp("assigned", "engineer_assigned") }
-        val reviewedTs = reviewedAt.ifBlank { histTimestamp("under_review", "reviewed") }
-        val submittedTs = createdAt.ifBlank { histTimestamp("pending", "submitted") }
+        val awaitAcceptTs = histTimestamp("awaiting_acceptance")
+        val acceptedTs = acceptedAt.ifBlank { histTimestamp("accepted", "engineer_accepted") }
+        val waitStartTs = histTimestamp("waiting_to_start")
+        val startedTs = startedAt.ifBlank { histTimestamp("in_progress", "working") }
+        val reportTs = reportSubmittedAt.ifBlank { histTimestamp("report_submitted", "report_sent") }
+        val awaitAdminTs = histTimestamp("awaiting_admin_approval", "pending_admin_approval")
+        val adminApprovedTs = adminApprovedAt.ifBlank { histTimestamp("admin_approved", "approved_by_admin") }
+        val awaitClientTs = histTimestamp("awaiting_client_confirmation", "pending_client_confirmation")
+        val completedTs = clientConfirmedAt.ifBlank { completedAt.ifBlank { histTimestamp("completed", "resolved") } }
 
-        val stageTimestamps = listOf(submittedTs, reviewedTs, assignedTs, acceptedTs, startedTs, completedTs)
+        val stageTimestamps = listOf(
+            newTs, assignedTs, awaitAcceptTs, acceptedTs, waitStartTs,
+            startedTs, reportTs, awaitAdminTs, adminApprovedTs, awaitClientTs, completedTs
+        )
 
         fun resolveState(index: Int): TrackingStepState {
-            if (status == TaskStatus.CANCELLED) {
+            if (status == TaskStatus.CANCELLED || status == TaskStatus.REJECTED) {
                 return if (stageTimestamps[index].isNotBlank() || index == 0) {
                     TrackingStepState.COMPLETED
                 } else {
                     TrackingStepState.CANCELLED
                 }
             }
-            if (index == 2 && !hasAssignedEngineer && currentStageIndex <= 2) {
+            if (index == 1 && !hasAssignedEngineer && currentStageIndex <= 1) {
                 return if (isAwaitingEngineerAssignment) TrackingStepState.WAITING else TrackingStepState.PENDING
             }
             return when {
                 index < currentStageIndex -> TrackingStepState.COMPLETED
                 index == currentStageIndex -> {
-                    if (index == 5) TrackingStepState.COMPLETED else TrackingStepState.CURRENT
+                    if (index == 10) TrackingStepState.COMPLETED else TrackingStepState.CURRENT
                 }
                 stageTimestamps[index].isNotBlank() -> TrackingStepState.COMPLETED
                 else -> TrackingStepState.PENDING
@@ -271,63 +340,21 @@ data class ServiceTask(
             else -> histNote("assigned", "engineer_assigned")
         }
 
-        val engExecNote = technicalReport.takeIf { it.isNotBlank() && status in setOf(TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED) }.orEmpty()
+        val reportNote = technicalReport.takeIf { it.isNotBlank() }
+            ?: histNote("report_submitted", "report_sent")
 
         return listOf(
-            TrackingStepUi(
-                stepNumber = 1,
-                key = "submitted",
-                title = "تم إرسال الطلب",
-                state = resolveState(0),
-                timestamp = submittedTs,
-                note = histNote("pending", "submitted"),
-                updatedBy = histActor("pending", "submitted")
-            ),
-            TrackingStepUi(
-                stepNumber = 2,
-                key = "under_review",
-                title = "قيد مراجعة الطلب",
-                state = resolveState(1),
-                timestamp = reviewedTs,
-                note = histNote("under_review", "reviewed"),
-                updatedBy = histActor("under_review", "reviewed")
-            ),
-            TrackingStepUi(
-                stepNumber = 3,
-                key = "assigned",
-                title = "تم تعيين المهندس",
-                state = resolveState(2),
-                timestamp = assignedTs,
-                note = engAssignNote,
-                updatedBy = histActor("assigned", "engineer_assigned")
-            ),
-            TrackingStepUi(
-                stepNumber = 4,
-                key = "accepted",
-                title = "قبل المهندس المهمة",
-                state = resolveState(3),
-                timestamp = acceptedTs,
-                note = histNote("accepted", "engineer_accepted"),
-                updatedBy = histActor("accepted", "engineer_accepted")
-            ),
-            TrackingStepUi(
-                stepNumber = 5,
-                key = "in_progress",
-                title = "بدأ تنفيذ العمل",
-                state = resolveState(4),
-                timestamp = startedTs,
-                note = histNote("in_progress").ifBlank { if (status == TaskStatus.IN_PROGRESS) engExecNote else "" },
-                updatedBy = histActor("in_progress")
-            ),
-            TrackingStepUi(
-                stepNumber = 6,
-                key = "completed",
-                title = "تم إكمال العمل",
-                state = resolveState(5),
-                timestamp = completedTs,
-                note = histNote("completed", "resolved").ifBlank { if (status == TaskStatus.COMPLETED) engExecNote else "" },
-                updatedBy = histActor("completed", "resolved")
-            )
+            TrackingStepUi(1, "new", "طلب جديد", resolveState(0), newTs, histNote("pending", "submitted", "new"), histActor("pending", "submitted")),
+            TrackingStepUi(2, "assigned", "تم تعيين المهندس", resolveState(1), assignedTs, engAssignNote, histActor("assigned", "engineer_assigned")),
+            TrackingStepUi(3, "awaiting_acceptance", "بانتظار قبول المهندس", resolveState(2), awaitAcceptTs, if (status == TaskStatus.REJECTED) rejectionReason else histNote("awaiting_acceptance"), histActor("awaiting_acceptance")),
+            TrackingStepUi(4, "accepted", "تم قبول المهمة", resolveState(3), acceptedTs, histNote("accepted", "engineer_accepted"), histActor("accepted", "engineer_accepted")),
+            TrackingStepUi(5, "waiting_to_start", "بانتظار بدء التنفيذ", resolveState(4), waitStartTs, executionDate.takeIf { it.isNotBlank() }?.let { "تاريخ التنفيذ: $it" } ?: histNote("waiting_to_start"), histActor("waiting_to_start")),
+            TrackingStepUi(6, "in_progress", "جاري تنفيذ العمل", resolveState(5), startedTs, histNote("in_progress"), histActor("in_progress")),
+            TrackingStepUi(7, "report_submitted", "تم إرسال تقرير الإنجاز", resolveState(6), reportTs, reportNote, histActor("report_submitted", "report_sent")),
+            TrackingStepUi(8, "awaiting_admin_approval", "بانتظار موافقة الإدارة", resolveState(7), awaitAdminTs, histNote("awaiting_admin_approval", "pending_admin_approval"), histActor("awaiting_admin_approval")),
+            TrackingStepUi(9, "admin_approved", "معتمد من الإدارة", resolveState(8), adminApprovedTs, histNote("admin_approved", "approved_by_admin"), histActor("admin_approved")),
+            TrackingStepUi(10, "awaiting_client_confirmation", "بانتظار تأكيد العميل", resolveState(9), awaitClientTs, histNote("awaiting_client_confirmation", "pending_client_confirmation"), histActor("awaiting_client_confirmation")),
+            TrackingStepUi(11, "completed", "مكتمل", resolveState(10), completedTs, histNote("completed", "resolved"), histActor("completed", "resolved"))
         )
     }
 }

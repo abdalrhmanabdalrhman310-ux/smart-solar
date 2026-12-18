@@ -414,10 +414,19 @@ fun EngineerAvailabilityBadge(availability: EngineerAvailability) {
 @Composable
 fun TaskStatusBadge(status: TaskStatus) {
     val (bg, fg) = when (status) {
-        TaskStatus.PENDING, TaskStatus.AWAITING_ASSIGNMENT -> SolarAmberSoft to SolarAmberAccent
-        TaskStatus.UNDER_REVIEW, TaskStatus.ASSIGNED, TaskStatus.ACCEPTED -> SolarBlueSoft to SolarBlueInfo
-        TaskStatus.IN_PROGRESS, TaskStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
-        TaskStatus.CANCELLED -> SolarRedSoft to SolarRedError
+        TaskStatus.PENDING,
+        TaskStatus.AWAITING_ASSIGNMENT,
+        TaskStatus.AWAITING_ADMIN_APPROVAL,
+        TaskStatus.AWAITING_CLIENT_CONFIRMATION -> SolarAmberSoft to SolarAmberAccent
+        TaskStatus.UNDER_REVIEW,
+        TaskStatus.ASSIGNED,
+        TaskStatus.ACCEPTED,
+        TaskStatus.REPORT_SUBMITTED,
+        TaskStatus.ADMIN_APPROVED -> SolarBlueSoft to SolarBlueInfo
+        TaskStatus.IN_PROGRESS,
+        TaskStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
+        TaskStatus.CANCELLED,
+        TaskStatus.REJECTED -> SolarRedSoft to SolarRedError
     }
     StatusPill(label = status.arabicLabel, background = bg, foreground = fg)
 }

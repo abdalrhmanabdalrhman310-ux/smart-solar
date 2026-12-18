@@ -23,6 +23,13 @@ enum class ProductCategory(val apiValue: String, val arabicLabel: String) {
     }
 }
 
+enum class ProductSortOption(val arabicLabel: String) {
+    NEWEST("الأحدث"),
+    PRICE_ASC("الأقل سعراً"),
+    PRICE_DESC("الأعلى سعراً"),
+    HIGHEST_RATED("الأعلى تقييماً")
+}
+
 data class ProductRating(
     val id: Long = 0L,
     val productId: Long = 0L,
@@ -90,16 +97,27 @@ data class Product(
     val ratingsCount: Int = 0,
     val sellerRatingAvg: Double = 0.0,
     val sellerRatingCount: Int = 0,
+    val salesCount: Int = 0,
+    val images: List<String> = emptyList(),
     val ratings: List<ProductRating> = emptyList()
 ) {
     val effectiveSellerDisplayName: String
         get() = storeName.ifBlank { vendorName }
 
+    val galleryImages: List<String>
+        get() = buildList {
+            if (imageUrl.isNotBlank()) add(imageUrl)
+            images.forEach { if (it.isNotBlank() && it !in this) add(it) }
+        }
+
+    val isOutOfStock: Boolean
+        get() = stock <= 0
+
     val isProductStatusAvailable: Boolean
-        get() = status.trim().lowercase() !in setOf("unavailable", "inactive", "out_of_stock", "disabled", "0", "غير متوفر")
+        get() = stock > 0
 
     val isAvailable: Boolean
-        get() = stock > 0 && isProductStatusAvailable
+        get() = stock > 0
 }
 
 data class CartItem(
@@ -204,8 +222,23 @@ data class Order(
     val cancellationAdminNote: String = "",
     val cancellationRequestedAt: String = "",
     val cancellationDecidedAt: String = "",
+    val canConfirmReceiptFromServer: Boolean? = null,
+    val receiptConfirmedAt: String = "",
+    val completedAt: String = "",
+    val commissionAmount: Double? = null,
+    val commissionRate: Double? = null,
+    val netAmount: Double? = null,
+    val grossProfit: Double? = null,
     val items: List<OrderItem> = emptyList()
 ) {
+    val canConfirmReceipt: Boolean
+        get() = status != OrderStatus.CANCELLED &&
+            status != OrderStatus.COMPLETED &&
+            receiptConfirmedAt.isBlank() &&
+            (canConfirmReceiptFromServer == true ||
+                (canConfirmReceiptFromServer == null &&
+                    (status == OrderStatus.SHIPPED || status == OrderStatus.DELIVERED)))
+
     val effectiveSellerTotal: Double get() = sellerTotal ?: totalAmount
 
     val effectiveSellerId: Long
@@ -405,9 +438,30 @@ data class Order(
     }
 }
 
+data class VendorTransaction(
+    val id: Long = 0L,
+    val orderId: Long? = null,
+    val orderNumber: String = "",
+    val type: String = "",
+    val description: String = "",
+    val grossAmount: Double? = null,
+    val commissionAmount: Double? = null,
+    val netAmount: Double? = null,
+    val status: String = "",
+    val createdAt: String = ""
+)
+
 data class VendorDashboardStats(
     val totalProducts: Int = 0,
     val availableProducts: Int = 0,
+    val outOfStockProducts: Int = 0,
     val totalOrders: Int = 0,
-    val totalSalesAmount: Double? = null
+    val newOrdersCount: Int = 0,
+    val processingOrdersCount: Int = 0,
+    val completedOrdersCount: Int = 0,
+    val totalSalesAmount: Double? = null,
+    val grossProfit: Double? = null,
+    val totalCommission: Double? = null,
+    val netDues: Double? = null,
+    val transactions: List<VendorTransaction> = emptyList()
 )

@@ -37,5 +37,7 @@ object Routes {
     const val VENDOR_PRODUCTS = "vendor_products"
     const val VENDOR_PRODUCT_FORM = "vendor_product_form"
     const val VENDOR_ORDERS = "vendor_orders"
+    const val VENDOR_RATINGS = "vendor_ratings"
+    const val VENDOR_EARNINGS = "vendor_earnings"
     const val VENDOR_PROFILE = "vendor_profile"
 }

@@ -3,9 +3,11 @@ package com.smartsolar.app.data.repository
 import android.content.Context
 import android.net.Uri
 import com.smartsolar.app.data.remote.CancellationRequestDto
+import com.smartsolar.app.data.remote.ConfirmServiceCompletionRequestDto
 import com.smartsolar.app.data.remote.CreateInstallationRequestDto
 import com.smartsolar.app.data.remote.CreateMaintenanceRequestDto
 import com.smartsolar.app.data.remote.EngineerDto
+import com.smartsolar.app.data.remote.EngineerDueEntryDto
 import com.smartsolar.app.data.remote.GenericActionRequestDto
 import com.smartsolar.app.data.remote.MarkNotificationReadRequestDto
 import com.smartsolar.app.data.remote.MultipartUploadHelper
@@ -14,6 +16,7 @@ import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.remote.PhpEndpointContract
 import com.smartsolar.app.data.remote.PlatformSettingsDto
+import com.smartsolar.app.data.remote.RejectTaskRequestDto
 import com.smartsolar.app.data.remote.SaveSolarDesignRequestDto
 import com.smartsolar.app.data.remote.ServiceTaskDto
 import com.smartsolar.app.data.remote.SolarDesignApplianceDto
@@ -29,6 +32,7 @@ import com.smartsolar.app.domain.model.ApplianceLoad
 import com.smartsolar.app.domain.model.AppNotification
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
+import com.smartsolar.app.domain.model.EngineerDueEntry
 import com.smartsolar.app.domain.model.EngineerProfile
 import com.smartsolar.app.domain.model.EngineerRating
 import com.smartsolar.app.domain.model.SavedSolarDesign
@@ -950,6 +954,182 @@ class ServicesRepository(
         }
     }
 
+    suspend fun rejectTask(
+        task: ServiceTask,
+        reason: String
+    ): NetworkResult<ServiceTask> {
+        val endpoint = if (task.serviceType == ServiceType.INSTALLATION) {
+            PhpEndpointContract.FILE_INSTALLATIONS
+        } else {
+            PhpEndpointContract.FILE_MAINTENANCE
+        }
+        val cleanReason = reason.trim()
+        val req = RejectTaskRequestDto(id = task.id, reason = cleanReason)
+        val result = networkFactory.safeApiCall(endpoint) {
+            if (task.serviceType == ServiceType.INSTALLATION) {
+                api.rejectInstallationTask(req)
+            } else {
+                api.rejectMaintenanceTask(req)
+            }
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر رفض المهمة في الخادم." },
+                        phpEndpoint = endpoint
+                    )
+                } else {
+                    val updated = resp.data?.toDomain(task.serviceType)
+                        ?: task.copy(status = TaskStatus.REJECTED, rejectionReason = cleanReason)
+                    NetworkResult.Success(updated, resp.resolvedMessage().ifBlank { "تم رفض المهمة وإرجاعها لإعادة التعيين." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun confirmServiceCompletion(task: ServiceTask): NetworkResult<ServiceTask> {
+        val endpoint = if (task.serviceType == ServiceType.INSTALLATION) {
+            PhpEndpointContract.FILE_INSTALLATIONS
+        } else {
+            PhpEndpointContract.FILE_MAINTENANCE
+        }
+        val req = ConfirmServiceCompletionRequestDto(id = task.id)
+        val result = networkFactory.safeApiCall(endpoint) {
+            if (task.serviceType == ServiceType.INSTALLATION) {
+                api.confirmInstallationCompletion(req)
+            } else {
+                api.confirmMaintenanceCompletion(req)
+            }
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تأكيد إتمام الخدمة." },
+                        phpEndpoint = endpoint
+                    )
+                } else {
+                    val updated = resp.data?.toDomain(task.serviceType)
+                        ?: task.copy(status = TaskStatus.COMPLETED, canConfirmCompletionFromServer = false)
+                    NetworkResult.Success(updated, resp.resolvedMessage().ifBlank { "تم تأكيد إتمام الخدمة بنجاح. يمكنك الآن تقييم المهندس." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun submitTaskCompletionReport(
+        task: ServiceTask,
+        reportText: String,
+        executionDate: String,
+        beforeImageUris: List<Uri>,
+        afterImageUris: List<Uri>
+    ): NetworkResult<ServiceTask> {
+        val endpoint = if (task.serviceType == ServiceType.INSTALLATION) {
+            PhpEndpointContract.FILE_INSTALLATIONS
+        } else {
+            PhpEndpointContract.FILE_MAINTENANCE
+        }
+        val beforeParts = mutableListOf<MultipartBody.Part>()
+        if (beforeImageUris.isNotEmpty()) {
+            val ctx = context ?: return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر قراءة صور قبل العمل في السياق الحالي.",
+                phpEndpoint = endpoint,
+                needsPhpConfirmation = false
+            )
+            for (uri in beforeImageUris) {
+                when (val prepared = MultipartUploadHelper.prepareImagePart(ctx, uri, "before_images[]")) {
+                    is MultipartUploadHelper.PreparedPart.Valid -> beforeParts.add(prepared.part)
+                    is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                        type = NetworkErrorType.VALIDATION_ERROR,
+                        arabicMessage = prepared.arabicReason,
+                        phpEndpoint = endpoint,
+                        needsPhpConfirmation = false
+                    )
+                }
+            }
+        }
+        val afterParts = mutableListOf<MultipartBody.Part>()
+        if (afterImageUris.isNotEmpty()) {
+            val ctx = context ?: return NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "تعذر قراءة صور بعد العمل في السياق الحالي.",
+                phpEndpoint = endpoint,
+                needsPhpConfirmation = false
+            )
+            for (uri in afterImageUris) {
+                when (val prepared = MultipartUploadHelper.prepareImagePart(ctx, uri, "after_images[]")) {
+                    is MultipartUploadHelper.PreparedPart.Valid -> afterParts.add(prepared.part)
+                    is MultipartUploadHelper.PreparedPart.Invalid -> return NetworkResult.Error(
+                        type = NetworkErrorType.VALIDATION_ERROR,
+                        arabicMessage = prepared.arabicReason,
+                        phpEndpoint = endpoint,
+                        needsPhpConfirmation = false
+                    )
+                }
+            }
+        }
+
+        val statusValue = TaskStatus.AWAITING_ADMIN_APPROVAL.apiValue
+        val cleanNotes = reportText.trim()
+        val cleanDate = executionDate.trim().takeIf { it.isNotBlank() }
+
+        val result = networkFactory.safeApiCall(endpoint) {
+            if (task.serviceType == ServiceType.INSTALLATION) {
+                api.submitInstallationReportMultipart(
+                    action = MultipartUploadHelper.textPart(PhpEndpointContract.ACTION_SUBMIT_REPORT),
+                    id = MultipartUploadHelper.textPart(task.id.toString()),
+                    status = MultipartUploadHelper.textPart(statusValue),
+                    engineerNotes = MultipartUploadHelper.textPart(cleanNotes),
+                    executionDate = cleanDate?.let { MultipartUploadHelper.textPart(it) },
+                    beforeImages = beforeParts,
+                    afterImages = afterParts
+                )
+            } else {
+                api.submitMaintenanceReportMultipart(
+                    action = MultipartUploadHelper.textPart(PhpEndpointContract.ACTION_SUBMIT_REPORT),
+                    id = MultipartUploadHelper.textPart(task.id.toString()),
+                    status = MultipartUploadHelper.textPart(statusValue),
+                    engineerNotes = MultipartUploadHelper.textPart(cleanNotes),
+                    executionDate = cleanDate?.let { MultipartUploadHelper.textPart(it) },
+                    beforeImages = beforeParts,
+                    afterImages = afterParts
+                )
+            }
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر إرسال تقرير الإنجاز." },
+                        phpEndpoint = endpoint
+                    )
+                } else {
+                    val updated = resp.data?.toDomain(task.serviceType)
+                        ?: task.copy(
+                            status = TaskStatus.AWAITING_ADMIN_APPROVAL,
+                            technicalReport = cleanNotes,
+                            executionDate = cleanDate.orEmpty()
+                        )
+                    NetworkResult.Success(updated, resp.resolvedMessage().ifBlank { "تم إرسال تقرير الإنجاز والصور لمراجعة الإدارة." })
+                }
+            }
+            is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
     suspend fun saveSolarDesign(
         title: String,
         design: SolarDesignResult,
@@ -1414,9 +1594,26 @@ class ServicesRepository(
             availability = EngineerAvailability.fromApi(status ?: availability),
             activeTasksCount = activeTasksCount ?: activeTasks ?: currentTasksCount ?: 0,
             lastAssignedAt = lastAssignedAt.orEmpty(),
+            totalEarnings = totalEarnings,
+            commissionDeducted = commissionDeducted,
+            netDue = netDue,
+            rejectedTasksCount = rejectedTasksCount ?: 0,
+            duesHistory = duesHistory.orEmpty().map { it.toDomain() },
             ratings = mappedRatings
         )
     }
+
+    private fun EngineerDueEntryDto.toDomain(): EngineerDueEntry = EngineerDueEntry(
+        id = id,
+        requestId = requestId,
+        serviceType = serviceType.orEmpty(),
+        description = description.orEmpty(),
+        grossFee = grossFee,
+        commissionAmount = commissionAmount,
+        netDue = netDue,
+        status = status.orEmpty(),
+        createdAt = createdAt.orEmpty()
+    )
 
     private fun StatusHistoryEntryDto.toDomain(): StatusHistoryEntry {
         return StatusHistoryEntry(
@@ -1474,7 +1671,20 @@ class ServicesRepository(
             cancellationRequestedAt = cancellationRequestedAt.orEmpty(),
             cancellationDecidedAt = cancellationDecidedAt.orEmpty(),
             isRated = isRated ?: false,
-            canAccept = canAccept ?: parsedStatus.isAwaitingEngineerAction
+            canAccept = canAccept ?: parsedStatus.isAwaitingEngineerAction,
+            beforeImages = beforeImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
+            afterImages = afterImages.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
+            executionDate = executionDate.orEmpty(),
+            reportStatus = reportStatus.orEmpty(),
+            reportSubmittedAt = reportSubmittedAt.orEmpty(),
+            adminApprovedAt = adminApprovedAt.orEmpty(),
+            clientConfirmedAt = clientConfirmedAt.orEmpty(),
+            canConfirmCompletionFromServer = canConfirmCompletion,
+            requiresPhotos = requiresPhotos ?: false,
+            engineerFee = engineerFee,
+            commissionDeducted = commissionDeducted,
+            netDue = netDue,
+            rejectionReason = rejectionReason.orEmpty()
         )
     }
 

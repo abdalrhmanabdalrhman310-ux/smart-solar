@@ -200,6 +200,13 @@ interface SolarApiService {
         @Query("id") idQuery: Long = request.id
     ): ApiBaseResponse<OrderDto>
 
+    @POST(PhpEndpointContract.FILE_ORDERS)
+    suspend fun confirmOrderReceipt(
+        @Body request: ConfirmOrderReceiptRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_CONFIRM_RECEIPT,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<OrderDto>
+
     // 5. solar_designs.php
     @GET(PhpEndpointContract.FILE_SOLAR_DESIGNS)
     suspend fun getSolarDesigns(): ApiBaseResponse<SolarDesignsPayloadDto>
@@ -321,6 +328,33 @@ interface SolarApiService {
         @Query("action") actionQuery: String = request.action
     ): ApiBaseResponse<ServiceTaskDto>
 
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun rejectInstallationTask(
+        @Body request: RejectTaskRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REJECT_TASK,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun confirmInstallationCompletion(
+        @Body request: ConfirmServiceCompletionRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_CONFIRM_COMPLETION,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @Multipart
+    @POST(PhpEndpointContract.FILE_INSTALLATIONS)
+    suspend fun submitInstallationReportMultipart(
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_SUBMIT_REPORT,
+        @Part("action") action: RequestBody,
+        @Part("id") id: RequestBody,
+        @Part("status") status: RequestBody,
+        @Part("engineer_notes") engineerNotes: RequestBody,
+        @Part("execution_date") executionDate: RequestBody?,
+        @Part beforeImages: List<MultipartBody.Part>,
+        @Part afterImages: List<MultipartBody.Part>
+    ): ApiBaseResponse<ServiceTaskDto>
+
     // 8. maintenance.php
     @GET(PhpEndpointContract.FILE_MAINTENANCE)
     suspend fun getMaintenanceRequests(
@@ -402,6 +436,33 @@ interface SolarApiService {
     suspend fun updateMaintenanceTask(
         @Body request: UpdateTaskStatusRequestDto,
         @Query("action") actionQuery: String = request.action
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun rejectMaintenanceTask(
+        @Body request: RejectTaskRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_REJECT_TASK,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun confirmMaintenanceCompletion(
+        @Body request: ConfirmServiceCompletionRequestDto,
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_CONFIRM_COMPLETION,
+        @Query("id") idQuery: Long = request.id
+    ): ApiBaseResponse<ServiceTaskDto>
+
+    @Multipart
+    @POST(PhpEndpointContract.FILE_MAINTENANCE)
+    suspend fun submitMaintenanceReportMultipart(
+        @Query("action") actionQuery: String = PhpEndpointContract.ACTION_SUBMIT_REPORT,
+        @Part("action") action: RequestBody,
+        @Part("id") id: RequestBody,
+        @Part("status") status: RequestBody,
+        @Part("engineer_notes") engineerNotes: RequestBody,
+        @Part("execution_date") executionDate: RequestBody?,
+        @Part beforeImages: List<MultipartBody.Part>,
+        @Part afterImages: List<MultipartBody.Part>
     ): ApiBaseResponse<ServiceTaskDto>
 
     // 9. ratings.php (Engineer ratings POST)

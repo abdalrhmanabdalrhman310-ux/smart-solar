@@ -531,13 +531,12 @@ class PhpApiParsingTest {
             createdAt = "2026-12-03 10:00:00"
         )
         val serviceSteps = awaitingTask.buildTrackingSteps()
-        assertEquals(6, serviceSteps.size)
+        assertEquals(11, serviceSteps.size)
         assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, serviceSteps[0].state)
-        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, serviceSteps[1].state)
-        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.WAITING, serviceSteps[2].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.WAITING, serviceSteps[1].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[2].state)
         assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[3].state)
-        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[4].state)
-        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[5].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, serviceSteps[10].state)
         assertTrue(awaitingTask.canEditByClient)
         assertTrue(awaitingTask.canRequestCancellation)
 
@@ -847,5 +846,125 @@ class PhpApiParsingTest {
         assertFalse(targets.first { it.sellerId == 20L }.isRated)
         assertFalse(deliveredMultiSellerOrder.canRateSellerFor(10L))
         assertTrue(deliveredMultiSellerOrder.canRateSellerFor(20L))
+    }
+
+    @Test
+    fun `sanitizes PHP stock errors to hide numeric quantities and derives product availability strictly from stock`() {
+        val rawStockError = "Available stock is only 3 items for product #12"
+        val sanitized = com.smartsolar.app.data.repository.CatalogRepository.sanitizeStockErrorMessage(rawStockError)
+        assertEquals(com.smartsolar.app.data.repository.CatalogRepository.INSUFFICIENT_STOCK_ARABIC_MESSAGE, sanitized)
+        assertFalse(sanitized.contains("3"))
+
+        val arabicStockError = "الكمية المتبقية في المخزون 2 فقط"
+        assertEquals(
+            com.smartsolar.app.data.repository.CatalogRepository.INSUFFICIENT_STOCK_ARABIC_MESSAGE,
+            com.smartsolar.app.data.repository.CatalogRepository.sanitizeStockErrorMessage(arabicStockError)
+        )
+
+        val unrelatedError = "حدث خطأ في الاتصال بقاعدة البيانات"
+        assertEquals(unrelatedError, com.smartsolar.app.data.repository.CatalogRepository.sanitizeStockErrorMessage(unrelatedError))
+
+        val zeroStockProduct = com.smartsolar.app.domain.model.Product(
+            id = 1L,
+            name = "لوح شمسي",
+            category = com.smartsolar.app.domain.model.ProductCategory.SOLAR_PANELS,
+            description = "",
+            price = 100000.0,
+            stock = 0,
+            status = "available"
+        )
+        assertFalse(zeroStockProduct.isAvailable)
+        assertTrue(zeroStockProduct.isOutOfStock)
+
+        val stockedProduct = zeroStockProduct.copy(stock = 5, status = "out_of_stock")
+        assertTrue(stockedProduct.isAvailable)
+        assertFalse(stockedProduct.isOutOfStock)
+    }
+
+    @Test
+    fun `builds 11-stage service timeline, maps rejected status distinctly, and checks receipt and completion flags`() {
+        assertEquals(
+            com.smartsolar.app.domain.model.TaskStatus.REJECTED,
+            com.smartsolar.app.domain.model.TaskStatus.fromApi("rejected")
+        )
+        assertEquals(
+            com.smartsolar.app.domain.model.TaskStatus.REPORT_SUBMITTED,
+            com.smartsolar.app.domain.model.TaskStatus.fromApi("report_submitted")
+        )
+        assertEquals(
+            com.smartsolar.app.domain.model.TaskStatus.AWAITING_ADMIN_APPROVAL,
+            com.smartsolar.app.domain.model.TaskStatus.fromApi("awaiting_admin_approval")
+        )
+        assertEquals(
+            com.smartsolar.app.domain.model.TaskStatus.AWAITING_CLIENT_CONFIRMATION,
+            com.smartsolar.app.domain.model.TaskStatus.fromApi("awaiting_client_confirmation")
+        )
+
+        val task = com.smartsolar.app.domain.model.ServiceTask(
+            id = 77L,
+            requestNumber = "INS-77",
+            serviceType = com.smartsolar.app.domain.model.ServiceType.INSTALLATION,
+            engineerId = 10L,
+            engineerName = "م. سالم",
+            status = com.smartsolar.app.domain.model.TaskStatus.AWAITING_CLIENT_CONFIRMATION,
+            createdAt = "2026-12-10 08:00:00",
+            reportSubmittedAt = "2026-12-11 12:00:00",
+            adminApprovedAt = "2026-12-12 09:00:00"
+        )
+        val steps = task.buildTrackingSteps()
+        assertEquals(11, steps.size)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.COMPLETED, steps[0].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.CURRENT, steps[9].state)
+        assertEquals(com.smartsolar.app.domain.model.TrackingStepState.PENDING, steps[10].state)
+        assertTrue(task.canConfirmCompletion)
+
+        val shippedOrder = com.smartsolar.app.domain.model.Order(
+            id = 500L,
+            orderNumber = "ORD-500",
+            totalAmount = 75000.0,
+            status = com.smartsolar.app.domain.model.OrderStatus.DELIVERED,
+            createdAt = "2026-12-10 10:00:00"
+        )
+        assertTrue(shippedOrder.canConfirmReceipt)
+        assertFalse(shippedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.COMPLETED).canConfirmReceipt)
+        assertFalse(shippedOrder.copy(status = com.smartsolar.app.domain.model.OrderStatus.CANCELLED).canConfirmReceipt)
+    }
+
+    @Test
+    fun `preserves server-driven vendor financials in orders wrapper and normalizes product ratings`() {
+        val ordersRaw = """
+            {
+              "ok": true,
+              "orders": [{"id": "88", "order_number": "ORD-88", "total_amount": "100000", "commission_amount": "8000", "commission_rate": "8", "net_amount": "92000", "status": "completed"}],
+              "new_orders_count": "2",
+              "processing_orders_count": "3",
+              "completed_orders_count": "5",
+              "total_sales": "500000",
+              "gross_profit": "120000",
+              "total_commission": "40000",
+              "net_dues": "460000",
+              "transactions": [{"id": "1", "order_id": "88", "order_number": "ORD-88", "gross_amount": "100000", "commission_amount": "8000", "net_amount": "92000", "status": "settled"}]
+            }
+        """.trimIndent()
+        val normalizedOrders = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/orders.php", ordersRaw)
+        val parsedOrders = moshi.adapter<ApiBaseResponse<com.smartsolar.app.data.remote.OrdersPayloadDto>>(
+            Types.newParameterizedType(ApiBaseResponse::class.java, com.smartsolar.app.data.remote.OrdersPayloadDto::class.java)
+        ).fromJson(normalizedOrders)
+        val payload = parsedOrders?.data
+        assertNotNull(payload)
+        assertEquals(2, payload?.newOrdersCount)
+        assertEquals(3, payload?.processingOrdersCount)
+        assertEquals(5, payload?.completedOrdersCount)
+        assertEquals(120000.0, payload?.grossProfit ?: 0.0, 0.01)
+        assertEquals(40000.0, payload?.totalCommission ?: 0.0, 0.01)
+        assertEquals(460000.0, payload?.netDues ?: 0.0, 0.01)
+        assertEquals(1, payload?.transactions?.size)
+        assertEquals(8.0, payload?.orders?.firstOrNull()?.commissionRate ?: 0.0, 0.01)
+        assertEquals(92000.0, payload?.orders?.firstOrNull()?.netAmount ?: 0.0, 0.01)
+
+        val flatRatingRaw = """{"ok":true,"product_id":"15","stars":"5","comment":"جودة ممتازة"}"""
+        val normRating = NetworkClientFactory.normalizePhpJsonBody("/solar-admin/api/product_ratings.php", flatRatingRaw)
+        assertTrue(normRating.contains("\"data\""))
+        assertTrue(normRating.contains("\"comment\":\"جودة ممتازة\""))
     }
 }

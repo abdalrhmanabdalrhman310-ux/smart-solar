@@ -47,6 +47,10 @@ object PhpEndpointContract {
     const val ACTION_REQUEST_CANCEL = "request_cancel"
     const val ACTION_MARK_ALL_READ = "mark_all_read"
     const val ACTION_RATE_SELLER = "rate_seller"
+    const val ACTION_CONFIRM_RECEIPT = "confirm_receipt"
+    const val ACTION_CONFIRM_COMPLETION = "confirm_completion"
+    const val ACTION_REJECT_TASK = "reject_task"
+    const val ACTION_SUBMIT_REPORT = "submit_report"
 
     data class EndpointSpec(
         val phpFile: String,

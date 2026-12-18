@@ -1,5 +1,6 @@
 package com.smartsolar.app.ui.screens.engineer
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,20 +16,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Assignment
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,13 +44,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,7 +61,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.EngineerAvailability
@@ -66,6 +69,7 @@ import com.smartsolar.app.domain.model.ServiceType
 import com.smartsolar.app.domain.model.TaskStatus
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.domain.model.YemenLocaleUtils
+import com.smartsolar.app.ui.components.BeforeAfterPhotoPickerField
 import com.smartsolar.app.ui.components.CancellationStatusBanner
 import com.smartsolar.app.ui.components.EmptyStateView
 import com.smartsolar.app.ui.components.EngineerAvailabilityBadge
@@ -75,15 +79,19 @@ import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.RatingStarsDisplay
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.SolarDatePickerField
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.components.TaskStatusBadge
+import com.smartsolar.app.ui.components.TrackingTimelineView
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
+import com.smartsolar.app.ui.theme.SolarRedError
+import com.smartsolar.app.ui.theme.SolarRedSoft
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
@@ -98,6 +106,7 @@ fun EngineerHomeScreen(
     onOpenServerSettings: () -> Unit
 ) {
     val tasksState by engineerViewModel.tasksState.collectAsState()
+    val engineerProfile by engineerViewModel.engineerProfileState.collectAsState()
     val availability by engineerViewModel.availabilityState.collectAsState()
     val availabilityResult by engineerViewModel.availabilityUpdateResult.collectAsState()
 
@@ -108,8 +117,21 @@ fun EngineerHomeScreen(
 
     val allTasks = (tasksState as? NetworkResult.Success)?.data.orEmpty()
     val pendingCount = allTasks.count { it.status.isAwaitingEngineerAction }
-    val activeCount = allTasks.count { it.status == TaskStatus.ACCEPTED || it.status == TaskStatus.IN_PROGRESS }
+    val acceptedCount = allTasks.count { it.status == TaskStatus.ACCEPTED }
+    val inProgressCount = allTasks.count {
+        it.status in setOf(
+            TaskStatus.IN_PROGRESS,
+            TaskStatus.REPORT_SUBMITTED,
+            TaskStatus.AWAITING_ADMIN_APPROVAL,
+            TaskStatus.ADMIN_APPROVED,
+            TaskStatus.AWAITING_CLIENT_CONFIRMATION
+        )
+    }
     val completedCount = allTasks.count { it.status == TaskStatus.COMPLETED }
+    val rejectedCount = maxOf(
+        allTasks.count { it.status == TaskStatus.REJECTED },
+        engineerProfile?.rejectedTasksCount ?: 0
+    )
 
     LazyColumn(
         modifier = Modifier
@@ -205,16 +227,85 @@ fun EngineerHomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                EngineerStatCard("إجمالي المهام", "${allTasks.size}", Modifier.weight(1f))
-                EngineerStatCard("طلبات جديدة", "$pendingCount", Modifier.weight(1f))
+                EngineerStatCard("جديدة", "$pendingCount", Modifier.weight(1f))
+                EngineerStatCard("مقبولة", "$acceptedCount", Modifier.weight(1f))
+                EngineerStatCard("قيد التنفيذ", "$inProgressCount", Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                EngineerStatCard("مهام نشطة", "$activeCount", Modifier.weight(1f))
-                EngineerStatCard("مهام مكتملة", "$completedCount", Modifier.weight(1f))
+                EngineerStatCard("مكتملة", "$completedCount", Modifier.weight(1f))
+                EngineerStatCard("مرفوضة", "$rejectedCount", Modifier.weight(1f))
+                EngineerStatCard("الإجمالي", "${allTasks.size}", Modifier.weight(1f))
+            }
+        }
+
+        // Server-driven Engineer Dues Card
+        item {
+            SolarCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("eng_dues_summary_card")
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Default.Payments, contentDescription = null, tint = SolarGreenDark)
+                        Text("المستحقات والعمولات (من الخادم)", style = MaterialTheme.typography.titleMedium)
+                    }
+                    HorizontalDivider(color = SolarBorderLight)
+                    EngineerMoneyRow(
+                        label = "إجمالي المستحقات",
+                        value = engineerProfile?.totalEarnings?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسلة من الخادم",
+                        valueColor = SolarTextPrimary
+                    )
+                    EngineerMoneyRow(
+                        label = "العمولة المخصومة",
+                        value = engineerProfile?.commissionDeducted?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسلة من الخادم",
+                        valueColor = SolarRedError
+                    )
+                    EngineerMoneyRow(
+                        label = "صافي المستحق",
+                        value = engineerProfile?.netDue?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسلة من الخادم",
+                        valueColor = SolarGreenPrimary
+                    )
+                    val duesEntries = engineerProfile?.duesHistory.orEmpty()
+                    if (duesEntries.isNotEmpty()) {
+                        HorizontalDivider(color = SolarBorderLight)
+                        Text("آخر الحركات المالية:", style = MaterialTheme.typography.labelLarge, color = SolarTextPrimary)
+                        duesEntries.take(3).forEach { entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = entry.description.ifBlank { entry.serviceType.ifBlank { "مستحق خدمة" } },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SolarTextSecondary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                entry.netDue?.let {
+                                    Text(
+                                        text = YemenLocaleUtils.formatYer(it),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SolarGreenDark,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = "تُعرض القيم والعمولات كما يرسلها خادم PHP دون أي نسب ثابتة داخل التطبيق.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SolarTextSecondary
+                    )
+                }
             }
         }
 
@@ -286,6 +377,22 @@ private fun EngineerStatCard(
                 color = SolarTextSecondary
             )
         }
+    }
+}
+
+@Composable
+private fun EngineerMoneyRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = SolarTextSecondary)
+        Text(value, style = MaterialTheme.typography.titleSmall, color = valueColor, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -382,7 +489,9 @@ fun EngineerTasksScreen(
                     TaskStatus.PENDING,
                     TaskStatus.ACCEPTED,
                     TaskStatus.IN_PROGRESS,
+                    TaskStatus.REPORT_SUBMITTED,
                     TaskStatus.COMPLETED,
+                    TaskStatus.REJECTED,
                     TaskStatus.CANCELLED
                 ).forEach { st ->
                     FilterChip(
@@ -522,6 +631,13 @@ fun EngineerTaskDetailScreen(
     var technicalReport by rememberSaveable(task?.id) {
         mutableStateOf(task?.technicalReport.orEmpty())
     }
+    var executionDate by rememberSaveable(task?.id) {
+        mutableStateOf(task?.executionDate.orEmpty())
+    }
+    var beforeImageUris by remember(task?.id) { mutableStateOf<List<Uri>>(emptyList()) }
+    var afterImageUris by remember(task?.id) { mutableStateOf<List<Uri>>(emptyList()) }
+    var showRejectDialog by remember { mutableStateOf(false) }
+    var rejectReason by remember { mutableStateOf("") }
 
     Scaffold(
         containerColor = SolarBackground,
@@ -631,6 +747,83 @@ fun EngineerTaskDetailScreen(
                                     .testTag("eng_task_attached_image")
                             )
                         }
+                        if (currentTask.rejectionReason.isNotBlank()) {
+                            InlineResultBanner(
+                                message = "سبب الرفض: ${currentTask.rejectionReason}",
+                                isSuccess = false
+                            )
+                        }
+                        if (currentTask.engineerFee != null || currentTask.commissionDeducted != null || currentTask.netDue != null) {
+                            HorizontalDivider(color = SolarBorderLight)
+                            Text("مستحقات المهمة (من الخادم):", style = MaterialTheme.typography.titleSmall)
+                            currentTask.engineerFee?.let {
+                                EngineerMoneyRow("أتعاب المهندس", YemenLocaleUtils.formatYer(it), SolarTextPrimary)
+                            }
+                            currentTask.commissionDeducted?.let {
+                                EngineerMoneyRow("العمولة المخصومة", YemenLocaleUtils.formatYer(it), SolarRedError)
+                            }
+                            currentTask.netDue?.let {
+                                EngineerMoneyRow("صافي المستحق", YemenLocaleUtils.formatYer(it), SolarGreenPrimary)
+                            }
+                        }
+                    }
+                }
+
+                // 11-Stage Progress Tracking Timeline
+                SolarCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("eng_task_tracking_timeline_card")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("مسار متابعة تنفيذ الطلب (11 مرحلة)", style = MaterialTheme.typography.titleMedium)
+                        TrackingTimelineView(
+                            steps = currentTask.buildTrackingSteps(),
+                            cancellationStatus = currentTask.cancellationStatus,
+                            cancellationReason = currentTask.cancellationReason,
+                            cancellationAdminNote = currentTask.cancellationAdminNote,
+                            cancellationRequestedAt = currentTask.cancellationRequestedAt,
+                            cancellationDecidedAt = currentTask.cancellationDecidedAt
+                        )
+                    }
+                }
+
+                // Uploaded server photos preview (before/after)
+                if (currentTask.beforeImages.isNotEmpty() || currentTask.afterImages.isNotEmpty()) {
+                    SolarCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("الصور المرفوعة سابقاً على الخادم", style = MaterialTheme.typography.titleMedium)
+                            if (currentTask.beforeImages.isNotEmpty()) {
+                                Text("صور قبل العمل:", style = MaterialTheme.typography.titleSmall)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(currentTask.beforeImages) { imgUrl ->
+                                        SolarNetworkImage(
+                                            imageUrl = imgUrl,
+                                            contentDescription = "صورة قبل العمل",
+                                            fallbackDrawableRes = R.drawable.img_solar_engineer_service,
+                                            modifier = Modifier
+                                                .size(92.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
+                                }
+                            }
+                            if (currentTask.afterImages.isNotEmpty()) {
+                                Text("صور بعد العمل:", style = MaterialTheme.typography.titleSmall)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(currentTask.afterImages) { imgUrl ->
+                                        SolarNetworkImage(
+                                            imageUrl = imgUrl,
+                                            contentDescription = "صورة بعد العمل",
+                                            fallbackDrawableRes = R.drawable.img_solar_engineer_service,
+                                            modifier = Modifier
+                                                .size(92.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -644,14 +837,6 @@ fun EngineerTaskDetailScreen(
                             else -> Unit
                         }
 
-                        OutlinedTextField(
-                            value = technicalReport,
-                            onValueChange = { technicalReport = it },
-                            label = { Text("التقرير الفني / الملاحظات الهندسية") },
-                            minLines = 3,
-                            modifier = Modifier.fillMaxWidth().testTag("eng_task_report_input")
-                        )
-
                         val isUpdating = actionResult is NetworkResult.Loading
                         if (isUpdating) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -661,24 +846,47 @@ fun EngineerTaskDetailScreen(
                             }
                         }
 
-                        if (currentTask.status.isAwaitingEngineerAction && currentTask.canAccept) {
-                            Button(
-                                onClick = {
-                                    engineerViewModel.acceptTask(
-                                        currentTask,
-                                        session.userId,
-                                        session.engineerId,
-                                        session.email,
-                                        session.fullName
-                                    )
-                                },
-                                enabled = !isUpdating,
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("eng_accept_task_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                        if (currentTask.status.isAwaitingEngineerAction) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Default.ThumbUp, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("قبول المهمة")
+                                if (currentTask.canAccept) {
+                                    Button(
+                                        onClick = {
+                                            engineerViewModel.acceptTask(
+                                                currentTask,
+                                                session.userId,
+                                                session.engineerId,
+                                                session.email,
+                                                session.fullName
+                                            )
+                                        },
+                                        enabled = !isUpdating,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("eng_accept_task_button"),
+                                        colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                                    ) {
+                                        Icon(Icons.Default.ThumbUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("قبول المهمة")
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { showRejectDialog = true },
+                                    enabled = !isUpdating,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("eng_reject_task_button"),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SolarRedError)
+                                ) {
+                                    Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("رفض المهمة")
+                                }
                             }
                         }
 
@@ -704,32 +912,121 @@ fun EngineerTaskDetailScreen(
                             }
                         }
 
-                        if (currentTask.status != TaskStatus.COMPLETED && currentTask.status != TaskStatus.CANCELLED) {
+                        val canSubmitReport = currentTask.status !in setOf(
+                            TaskStatus.COMPLETED,
+                            TaskStatus.CANCELLED,
+                            TaskStatus.REJECTED
+                        )
+                        if (canSubmitReport) {
+                            HorizontalDivider(color = SolarBorderLight)
+                            SolarDatePickerField(
+                                selectedDateIso = executionDate,
+                                onDateSelected = { executionDate = it },
+                                label = "تاريخ التنفيذ",
+                                placeholder = "اختر تاريخ تنفيذ الخدمة",
+                                testTag = "eng_execution_date_picker"
+                            )
+                            OutlinedTextField(
+                                value = technicalReport,
+                                onValueChange = { technicalReport = it },
+                                label = { Text("تقرير الإنجاز / الملاحظات الهندسية") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth().testTag("eng_task_report_input")
+                            )
+                            if (currentTask.requiresPhotos) {
+                                StatusPill(
+                                    label = "إرفاق صور قبل وبعد العمل مطلوب لهذا الطلب",
+                                    background = SolarRedSoft,
+                                    foreground = SolarRedError
+                                )
+                            }
+                            BeforeAfterPhotoPickerField(
+                                label = "صور قبل العمل",
+                                photoTypeTag = "before",
+                                selectedUris = beforeImageUris,
+                                onImagesChanged = { beforeImageUris = it }
+                            )
+                            BeforeAfterPhotoPickerField(
+                                label = "صور بعد العمل",
+                                photoTypeTag = "after",
+                                selectedUris = afterImageUris,
+                                onImagesChanged = { afterImageUris = it }
+                            )
                             Button(
                                 onClick = {
-                                    engineerViewModel.updateTaskProgress(
-                                        currentTask,
-                                        TaskStatus.COMPLETED,
-                                        technicalReport,
-                                        session.userId,
-                                        session.engineerId,
-                                        session.email,
-                                        session.fullName
+                                    engineerViewModel.submitCompletionReport(
+                                        task = currentTask,
+                                        reportText = technicalReport,
+                                        executionDate = executionDate,
+                                        beforeImageUris = beforeImageUris,
+                                        afterImageUris = afterImageUris,
+                                        currentUserId = session.userId,
+                                        currentEngineerId = session.engineerId,
+                                        currentEmail = session.email,
+                                        currentFullName = session.fullName
                                     )
                                 },
                                 enabled = !isUpdating,
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("eng_complete_task_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = SolarGreenDark)
                             ) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("إكمال المهمة وحفظ التقرير")
+                                Text("إرسال تقرير الإنجاز لمراجعة الإدارة")
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showRejectDialog && task != null) {
+        val currentTask = task!!
+        AlertDialog(
+            onDismissRequest = { showRejectDialog = false },
+            title = { Text("رفض المهمة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "هل تريد رفض المهمة رقم ${currentTask.requestNumber}؟ يمكنك توضيح السبب لإرساله للإدارة:",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it },
+                        label = { Text("سبب الرفض (اختياري)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("eng_reject_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRejectDialog = false
+                        engineerViewModel.rejectTask(
+                            task = currentTask,
+                            reason = rejectReason.trim(),
+                            currentUserId = session.userId,
+                            currentEngineerId = session.engineerId,
+                            currentEmail = session.email,
+                            currentFullName = session.fullName
+                        )
+                        rejectReason = ""
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
+                    modifier = Modifier.testTag("eng_confirm_reject_button")
+                ) {
+                    Text("تأكيد الرفض")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRejectDialog = false }) {
+                    Text("تراجع")
+                }
+            }
+        )
     }
 }
 

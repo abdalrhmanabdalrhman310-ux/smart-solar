@@ -65,10 +65,12 @@ import com.smartsolar.app.ui.screens.onboarding.PendingApprovalScreen
 import com.smartsolar.app.ui.screens.onboarding.SplashScreen
 import com.smartsolar.app.ui.screens.onboarding.WelcomeScreen
 import com.smartsolar.app.ui.screens.settings.ServerSettingsScreen
+import com.smartsolar.app.ui.screens.vendor.VendorEarningsScreen
 import com.smartsolar.app.ui.screens.vendor.VendorHomeScreen
 import com.smartsolar.app.ui.screens.vendor.VendorOrdersScreen
 import com.smartsolar.app.ui.screens.vendor.VendorProductFormScreen
 import com.smartsolar.app.ui.screens.vendor.VendorProductsScreen
+import com.smartsolar.app.ui.screens.vendor.VendorRatingsScreen
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarTextSecondary
@@ -343,6 +345,9 @@ fun SmartSolarRoot(container: AppContainer) {
                         onOpenSellerRatings = { sellerId, sellerName ->
                             clientViewModel.selectSellerForRatings(sellerId, sellerName)
                             navController.navigate(Routes.clientSellerRatings(sellerId))
+                        },
+                        onBuyNow = {
+                            navController.navigate(Routes.CLIENT_CHECKOUT)
                         }
                     )
                 }
@@ -540,7 +545,9 @@ fun SmartSolarRoot(container: AppContainer) {
                         },
                         onManageProducts = { navController.navigate(Routes.VENDOR_PRODUCTS) },
                         onViewOrders = { navController.navigate(Routes.VENDOR_ORDERS) },
-                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) },
+                        onOpenRatings = { navController.navigate(Routes.VENDOR_RATINGS) },
+                        onOpenEarnings = { navController.navigate(Routes.VENDOR_EARNINGS) }
                     )
                 }
 
@@ -572,6 +579,24 @@ fun SmartSolarRoot(container: AppContainer) {
                 composable(Routes.VENDOR_ORDERS) {
                     VendorOrdersScreen(
                         vendorViewModel = vendorViewModel,
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                    )
+                }
+
+                composable(Routes.VENDOR_RATINGS) {
+                    VendorRatingsScreen(
+                        session = rootState.session,
+                        vendorViewModel = vendorViewModel,
+                        onBackClick = { navController.popBackStack() },
+                        onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
+                    )
+                }
+
+                composable(Routes.VENDOR_EARNINGS) {
+                    VendorEarningsScreen(
+                        session = rootState.session,
+                        vendorViewModel = vendorViewModel,
+                        onBackClick = { navController.popBackStack() },
                         onOpenServerSettings = { navController.navigate(Routes.SERVER_SETTINGS) }
                     )
                 }

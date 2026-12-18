@@ -29,14 +29,17 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Engineering
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MarkEmailRead
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingBag
@@ -349,6 +352,10 @@ fun ClientOrdersScreen(
                                         onRateSeller = { target ->
                                             clientViewModel.clearSellerRatingSubmitState()
                                             ratingSellerTarget = order to target
+                                        },
+                                        onConfirmReceipt = {
+                                            clientViewModel.clearOrderActionState()
+                                            clientViewModel.confirmOrderReceipt(order)
                                         }
                                     )
                                 }
@@ -502,6 +509,10 @@ fun ClientOrdersScreen(
                                         onRateEngineer = {
                                             clientViewModel.clearRatingSubmitState()
                                             ratingTargetTask = task
+                                        },
+                                        onConfirmCompletion = {
+                                            clientViewModel.clearServiceTaskActionState()
+                                            clientViewModel.confirmServiceCompletion(task)
                                         }
                                     )
                                 }
@@ -527,6 +538,27 @@ fun ClientOrdersScreen(
                     val createdFmt = YemenLocaleUtils.formatServerDateTime(freshOrder.createdAt)
                     if (createdFmt.isNotBlank()) {
                         Text("تاريخ إنشاء الطلب: $createdFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                    }
+                    val updatedFmt = YemenLocaleUtils.formatServerDateTime(freshOrder.updatedAt)
+                    if (updatedFmt.isNotBlank() && updatedFmt != createdFmt) {
+                        Text("آخر تحديث: $updatedFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                    }
+                    if (freshOrder.canConfirmReceipt) {
+                        Button(
+                            onClick = {
+                                clientViewModel.clearOrderActionState()
+                                clientViewModel.confirmOrderReceipt(freshOrder)
+                                inspectedOrder = null
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dialog_confirm_receipt_button_${freshOrder.id}")
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تأكيد استلام الطلب")
+                        }
                     }
                     Text("العنوان: ${freshOrder.shippingAddress.ifBlank { "-" }}")
                     if (freshOrder.clientPhone.isNotBlank()) {
@@ -841,7 +873,8 @@ private fun ClientOrderCard(
     onEdit: () -> Unit,
     onRequestCancel: () -> Unit,
     onHide: () -> Unit,
-    onRateSeller: (OrderSellerTarget) -> Unit
+    onRateSeller: (OrderSellerTarget) -> Unit,
+    onConfirmReceipt: () -> Unit = {}
 ) {
     val canEdit = order.isEditableByClient
     val canCancel = order.canRequestCancellation
@@ -899,6 +932,14 @@ private fun ClientOrderCard(
             if (createdFmt.isNotBlank()) {
                 Text(
                     text = "تاريخ الإنشاء: $createdFmt",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SolarTextSecondary
+                )
+            }
+            val updatedFmt = YemenLocaleUtils.formatServerDateTime(order.updatedAt)
+            if (updatedFmt.isNotBlank() && updatedFmt != createdFmt) {
+                Text(
+                    text = "آخر تحديث: $updatedFmt",
                     style = MaterialTheme.typography.labelSmall,
                     color = SolarTextSecondary
                 )
@@ -964,6 +1005,19 @@ private fun ClientOrderCard(
                     }
                 }
             }
+            if (order.canConfirmReceipt) {
+                Button(
+                    onClick = onConfirmReceipt,
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_receipt_button_${order.id}")
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("تأكيد استلام الطلب")
+                }
+            }
             if (sellerRatingEligible && sellerTargets.isNotEmpty()) {
                 sellerTargets.forEach { target ->
                     val buttonTag = if (sellerTargets.size == 1) {
@@ -1005,7 +1059,8 @@ private fun ClientServiceTaskCard(
     onEdit: () -> Unit,
     onRequestCancel: () -> Unit,
     onHide: () -> Unit,
-    onRateEngineer: () -> Unit
+    onRateEngineer: () -> Unit,
+    onConfirmCompletion: () -> Unit = {}
 ) {
     val canEdit = task.canEditByClient
     val canCancel = task.canRequestCancellation
@@ -1060,6 +1115,10 @@ private fun ClientServiceTaskCard(
             val prefFmt = YemenLocaleUtils.formatPreferredDate(task.requestedDate)
             if (prefFmt.isNotBlank()) {
                 Text("التاريخ المفضل: $prefFmt", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
+            }
+            val taskUpdatedFmt = YemenLocaleUtils.formatServerDateTime(task.updatedAt)
+            if (taskUpdatedFmt.isNotBlank()) {
+                Text("آخر تحديث: $taskUpdatedFmt", style = MaterialTheme.typography.labelSmall, color = SolarTextSecondary)
             }
             if (task.imageUrl.isNotBlank()) {
                 SolarNetworkImage(
@@ -1142,6 +1201,20 @@ private fun ClientServiceTaskCard(
                 }
             }
 
+            if (task.canConfirmCompletion) {
+                Button(
+                    onClick = onConfirmCompletion,
+                    colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_service_completion_button_${task.id}")
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("تأكيد إتمام الخدمة")
+                }
+            }
+
             if (task.status == TaskStatus.COMPLETED && (task.engineerId ?: 0L) > 0L) {
                 Spacer(modifier = Modifier.height(4.dp))
                 if (alreadyRated) {
@@ -1201,12 +1274,52 @@ private fun ServiceTrackingDialog(
                 if (createdFmt.isNotBlank()) {
                     Text("تاريخ إنشاء الطلب: $createdFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                 }
+                val updatedFmt = YemenLocaleUtils.formatServerDateTime(task.updatedAt)
+                if (updatedFmt.isNotBlank() && updatedFmt != createdFmt) {
+                    Text("آخر تحديث: $updatedFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
+                }
                 val prefFmt = YemenLocaleUtils.formatPreferredDate(task.requestedDate)
                 if (prefFmt.isNotBlank()) {
                     Text("التاريخ المفضل للزيارة: $prefFmt", style = MaterialTheme.typography.bodySmall, color = SolarTextSecondary)
                 }
                 if (task.technicalReport.isNotBlank()) {
                     Text("ملاحظات المهندس / التقرير الفني: ${task.technicalReport}", style = MaterialTheme.typography.bodySmall, color = SolarTextPrimary)
+                }
+                if (task.beforeImages.isNotEmpty()) {
+                    Text("صور قبل العمل:", style = MaterialTheme.typography.labelMedium, color = SolarGreenDark)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        task.beforeImages.forEach { url ->
+                            SolarNetworkImage(
+                                imageUrl = url,
+                                contentDescription = "صورة قبل العمل",
+                                modifier = Modifier
+                                    .size(84.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                }
+                if (task.afterImages.isNotEmpty()) {
+                    Text("صور بعد العمل:", style = MaterialTheme.typography.labelMedium, color = SolarGreenDark)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        task.afterImages.forEach { url ->
+                            SolarNetworkImage(
+                                imageUrl = url,
+                                contentDescription = "صورة بعد العمل",
+                                modifier = Modifier
+                                    .size(84.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
                 }
                 HorizontalDivider(color = SolarBorderLight)
                 Text("مراحل تنفيذ الخدمة", style = MaterialTheme.typography.titleSmall)
@@ -1899,8 +2012,12 @@ fun NotificationsScreen(
                                         val notifKey = (notif.eventType.ifBlank { notif.type }).lowercase()
                                         val notifIcon = when {
                                             notif.isRead -> Icons.Default.MarkEmailRead
+                                            notifKey.contains("stock") || notifKey.contains("out_of_stock") -> Icons.Default.Inventory2
+                                            notifKey.contains("rating") || notifKey.contains("review") -> Icons.Default.Star
+                                            notifKey.contains("due") || notifKey.contains("commission") || notifKey.contains("payout") -> Icons.Default.Payments
+                                            notifKey.contains("confirmed_receipt") || notifKey.contains("report_approved") -> Icons.Default.CheckCircle
                                             notifKey.contains("engineer") || notifKey.contains("assign") || notifKey.contains("accept") -> Icons.Default.Engineering
-                                            notifKey.contains("cancel") -> Icons.Default.Cancel
+                                            notifKey.contains("cancel") || notifKey.contains("reject") -> Icons.Default.Cancel
                                             notifKey.contains("ship") || notifKey.contains("deliver") -> Icons.Default.LocalShipping
                                             notifKey.contains("order") || notifKey.contains("process") -> Icons.Default.ShoppingBag
                                             notifKey.contains("complet") -> Icons.Default.AssignmentTurnedIn
@@ -1909,8 +2026,9 @@ fun NotificationsScreen(
                                         }
                                         val (iconBg, iconTint) = when {
                                             notif.isRead -> SolarBackground to SolarTextSecondary
-                                            notifKey.contains("cancel_rejected") -> SolarRedSoft to SolarRedError
-                                            notifKey.contains("cancel") -> SolarAmberSoft to SolarAmberAccent
+                                            notifKey.contains("cancel_rejected") || notifKey.contains("out_of_stock") || notifKey.contains("reject") -> SolarRedSoft to SolarRedError
+                                            notifKey.contains("cancel") || notifKey.contains("low_stock") -> SolarAmberSoft to SolarAmberAccent
+                                            notifKey.contains("rating") -> SolarAmberSoft to SolarAmberAccent
                                             else -> SolarGreenLight to SolarGreenDark
                                         }
                                         Box(

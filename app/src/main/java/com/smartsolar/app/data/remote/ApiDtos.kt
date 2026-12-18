@@ -238,6 +238,9 @@ data class ProductDto(
     @Json(name = "rating_count") val ratingCount: Int? = null,
     @Json(name = "seller_rating_avg") val sellerRatingAvg: Double? = null,
     @Json(name = "seller_rating_count") val sellerRatingCount: Int? = null,
+    @Json(name = "sales_count") val salesCount: Int? = null,
+    @Json(name = "sold_count") val soldCount: Int? = null,
+    val images: List<String>? = null,
     val ratings: List<ProductRatingDto>? = null
 )
 
@@ -316,7 +319,28 @@ data class OrderDto(
     @Json(name = "cancellation_decision_note") val cancellationDecisionNote: String? = null,
     @Json(name = "cancellation_requested_at") val cancellationRequestedAt: String? = null,
     @Json(name = "cancellation_decided_at") val cancellationDecidedAt: String? = null,
+    @Json(name = "can_confirm_receipt") val canConfirmReceipt: Boolean? = null,
+    @Json(name = "receipt_confirmed_at") val receiptConfirmedAt: String? = null,
+    @Json(name = "completed_at") val completedAt: String? = null,
+    @Json(name = "commission_amount") val commissionAmount: Double? = null,
+    @Json(name = "commission_rate") val commissionRate: Double? = null,
+    @Json(name = "net_amount") val netAmount: Double? = null,
+    @Json(name = "seller_payout") val sellerPayout: Double? = null,
+    @Json(name = "gross_profit") val grossProfit: Double? = null,
     val items: List<OrderItemDto>? = null
+)
+
+data class VendorTransactionDto(
+    val id: Long = 0L,
+    @Json(name = "order_id") val orderId: Long? = null,
+    @Json(name = "order_number") val orderNumber: String? = null,
+    val type: String? = null,
+    val description: String? = null,
+    @Json(name = "gross_amount") val grossAmount: Double? = null,
+    @Json(name = "commission_amount") val commissionAmount: Double? = null,
+    @Json(name = "net_amount") val netAmount: Double? = null,
+    val status: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null
 )
 
 data class OrdersPayloadDto(
@@ -325,7 +349,19 @@ data class OrdersPayloadDto(
     @Json(name = "seller_orders") val sellerOrders: List<OrderDto>? = null,
     val items: List<OrderDto>? = null,
     val rows: List<OrderDto>? = null,
-    @Json(name = "total_sales") val totalSales: Double? = null
+    @Json(name = "total_sales") val totalSales: Double? = null,
+    @Json(name = "new_orders_count") val newOrdersCount: Int? = null,
+    @Json(name = "processing_orders_count") val processingOrdersCount: Int? = null,
+    @Json(name = "completed_orders_count") val completedOrdersCount: Int? = null,
+    @Json(name = "gross_profit") val grossProfit: Double? = null,
+    @Json(name = "total_commission") val totalCommission: Double? = null,
+    @Json(name = "net_dues") val netDues: Double? = null,
+    val transactions: List<VendorTransactionDto>? = null
+)
+
+data class ConfirmOrderReceiptRequestDto(
+    val action: String = PhpEndpointContract.ACTION_CONFIRM_RECEIPT,
+    val id: Long
 )
 
 data class CreateOrderRequestDto(
@@ -382,7 +418,24 @@ data class EngineerDto(
     @Json(name = "active_tasks") val activeTasks: Int? = null,
     @Json(name = "current_tasks_count") val currentTasksCount: Int? = null,
     @Json(name = "last_assigned_at") val lastAssignedAt: String? = null,
+    @Json(name = "total_earnings") val totalEarnings: Double? = null,
+    @Json(name = "commission_deducted") val commissionDeducted: Double? = null,
+    @Json(name = "net_due") val netDue: Double? = null,
+    @Json(name = "rejected_tasks_count") val rejectedTasksCount: Int? = null,
+    @Json(name = "dues_history") val duesHistory: List<EngineerDueEntryDto>? = null,
     val ratings: List<EngineerRatingDto>? = null
+)
+
+data class EngineerDueEntryDto(
+    val id: Long = 0L,
+    @Json(name = "request_id") val requestId: Long? = null,
+    @Json(name = "service_type") val serviceType: String? = null,
+    val description: String? = null,
+    @Json(name = "gross_fee") val grossFee: Double? = null,
+    @Json(name = "commission_amount") val commissionAmount: Double? = null,
+    @Json(name = "net_due") val netDue: Double? = null,
+    val status: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null
 )
 
 data class EngineersPayloadDto(
@@ -450,7 +503,20 @@ data class ServiceTaskDto(
     @Json(name = "cancellation_requested_at") val cancellationRequestedAt: String? = null,
     @Json(name = "cancellation_decided_at") val cancellationDecidedAt: String? = null,
     @Json(name = "is_rated") val isRated: Boolean? = null,
-    @Json(name = "can_accept") val canAccept: Boolean? = null
+    @Json(name = "can_accept") val canAccept: Boolean? = null,
+    @Json(name = "before_images") val beforeImages: List<String>? = null,
+    @Json(name = "after_images") val afterImages: List<String>? = null,
+    @Json(name = "execution_date") val executionDate: String? = null,
+    @Json(name = "report_status") val reportStatus: String? = null,
+    @Json(name = "report_submitted_at") val reportSubmittedAt: String? = null,
+    @Json(name = "admin_approved_at") val adminApprovedAt: String? = null,
+    @Json(name = "client_confirmed_at") val clientConfirmedAt: String? = null,
+    @Json(name = "can_confirm_completion") val canConfirmCompletion: Boolean? = null,
+    @Json(name = "requires_photos") val requiresPhotos: Boolean? = null,
+    @Json(name = "engineer_fee") val engineerFee: Double? = null,
+    @Json(name = "commission_deducted") val commissionDeducted: Double? = null,
+    @Json(name = "net_due") val netDue: Double? = null,
+    @Json(name = "rejection_reason") val rejectionReason: String? = null
 )
 
 data class ServiceTasksPayloadDto(
@@ -534,6 +600,18 @@ data class UpdateTaskStatusRequestDto(
     @Json(name = "engineer_notes") val engineerNotes: String = "",
     @Json(name = "cancellation_reason") val cancellationReason: String? = null,
     val reason: String? = null
+)
+
+data class RejectTaskRequestDto(
+    val action: String = PhpEndpointContract.ACTION_REJECT_TASK,
+    val id: Long,
+    val reason: String = "",
+    @Json(name = "rejection_reason") val rejectionReason: String = reason
+)
+
+data class ConfirmServiceCompletionRequestDto(
+    val action: String = PhpEndpointContract.ACTION_CONFIRM_COMPLETION,
+    val id: Long
 )
 
 data class SolarDesignApplianceDto(

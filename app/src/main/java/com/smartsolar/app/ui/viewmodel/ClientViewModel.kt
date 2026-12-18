@@ -24,6 +24,7 @@ import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
 import com.smartsolar.app.domain.model.ProductRating
 import com.smartsolar.app.domain.model.ProductRatingsSummary
+import com.smartsolar.app.domain.model.ProductSortOption
 import com.smartsolar.app.domain.model.SavedSolarDesign
 import com.smartsolar.app.domain.model.SellerRatingSubmitResult
 import com.smartsolar.app.domain.model.SellerRatingsSummary
@@ -67,6 +68,13 @@ class ClientViewModel(
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _sortOption = MutableStateFlow(ProductSortOption.NEWEST)
+    val sortOption: StateFlow<ProductSortOption> = _sortOption.asStateFlow()
+
+    fun setSortOption(option: ProductSortOption) {
+        _sortOption.value = option
+    }
 
     private val _selectedProduct = MutableStateFlow<Product?>(null)
     val selectedProduct: StateFlow<Product?> = _selectedProduct.asStateFlow()
@@ -560,7 +568,7 @@ class ClientViewModel(
     fun addToCart(product: Product, quantity: Int = 1) {
         viewModelScope.launch {
             if (product.stock <= 0) {
-                _cartMessage.value = "هذا المنتج غير متوفر في المخزون حالياً."
+                _cartMessage.value = CatalogRepository.INSUFFICIENT_STOCK_ARABIC_MESSAGE
                 return@launch
             }
             val current = cartItems.value.toMutableList()
@@ -568,13 +576,9 @@ class ClientViewModel(
             if (idx >= 0) {
                 val existing = current[idx]
                 val newQty = existing.quantity + quantity
-                if (newQty > product.stock) {
-                    _cartMessage.value = "لا يمكن تجاوز الكمية المتوفرة في المخزون (${product.stock})."
-                    return@launch
-                }
-                current[idx] = existing.copy(quantity = newQty, availableStock = product.stock, unitPrice = product.price)
+                current[idx] = existing.copy(quantity = newQty.coerceAtLeast(1), availableStock = product.stock, unitPrice = product.price)
             } else {
-                val safeQty = quantity.coerceIn(1, product.stock)
+                val safeQty = quantity.coerceAtLeast(1)
                 current.add(
                     CartItem(
                         productId = product.id,
@@ -592,6 +596,39 @@ class ClientViewModel(
         }
     }
 
+    fun buyNow(product: Product, quantity: Int = 1, onReady: () -> Unit) {
+        viewModelScope.launch {
+            if (product.stock <= 0) {
+                _cartMessage.value = CatalogRepository.INSUFFICIENT_STOCK_ARABIC_MESSAGE
+                return@launch
+            }
+            val current = cartItems.value.toMutableList()
+            val idx = current.indexOfFirst { it.productId == product.id }
+            if (idx >= 0) {
+                val existing = current[idx]
+                current[idx] = existing.copy(
+                    quantity = (existing.quantity + quantity).coerceAtLeast(1),
+                    availableStock = product.stock,
+                    unitPrice = product.price
+                )
+            } else {
+                current.add(
+                    CartItem(
+                        productId = product.id,
+                        productName = product.name,
+                        imageUrl = product.imageUrl,
+                        unitPrice = product.price,
+                        quantity = quantity.coerceAtLeast(1),
+                        availableStock = product.stock,
+                        vendorId = product.vendorId
+                    )
+                )
+            }
+            sessionPreferences.saveCartItems(current)
+            onReady()
+        }
+    }
+
     fun updateCartItemQuantity(productId: Long, newQuantity: Int) {
         viewModelScope.launch {
             val current = cartItems.value.toMutableList()
@@ -600,11 +637,8 @@ class ClientViewModel(
                 val item = current[idx]
                 if (newQuantity <= 0) {
                     current.removeAt(idx)
-                } else if (newQuantity > item.availableStock) {
-                    _cartMessage.value = "الحد الأقصى المتوفر في المخزون هو ${item.availableStock}."
-                    return@launch
                 } else {
-                    current[idx] = item.copy(quantity = newQuantity)
+                    current[idx] = item.copy(quantity = newQuantity.coerceAtMost(99))
                 }
                 sessionPreferences.saveCartItems(current)
             }
@@ -666,21 +700,27 @@ class ClientViewModel(
         val normalizedPhone = YemenLocaleUtils.cleanPhone(phone)
         viewModelScope.launch {
             _checkoutState.value = NetworkResult.Loading
-            // Re-verify live stock with PHP server before submitting order
-            when (val stockCheck = catalogRepository.verifyCartStock(items)) {
-                is NetworkResult.Error -> {
-                    _checkoutState.value = stockCheck
-                    return@launch
-                }
+            // Submit directly to PHP so server atomically checks/deducts stock and sends notifications
+            val orderRes = catalogRepository.createOrder(shippingAddress, normalizedPhone, notes, items)
+            if (orderRes is NetworkResult.Success) {
+                sessionPreferences.saveCartItems(emptyList())
+                loadOrders()
+                loadNotifications()
+            }
+            _checkoutState.value = orderRes
+        }
+    }
+
+    fun confirmOrderReceipt(order: Order) {
+        viewModelScope.launch {
+            _orderActionState.value = NetworkResult.Loading
+            when (val res = catalogRepository.confirmOrderReceipt(order)) {
                 is NetworkResult.Success -> {
-                    val orderRes = catalogRepository.createOrder(shippingAddress, normalizedPhone, notes, stockCheck.data)
-                    if (orderRes is NetworkResult.Success) {
-                        sessionPreferences.saveCartItems(emptyList())
-                        loadOrders()
-                        loadNotifications()
-                    }
-                    _checkoutState.value = orderRes
+                    loadOrders()
+                    loadNotifications()
+                    _orderActionState.value = NetworkResult.Success(Unit, res.message)
                 }
+                is NetworkResult.Error -> _orderActionState.value = res
                 NetworkResult.Loading -> Unit
             }
         }
@@ -993,6 +1033,21 @@ class ClientViewModel(
                 Unit,
                 "تم إخفاء الطلب الملغى من قائمتك فقط، ويبقى محفوظاً في سجلات النظام."
             )
+        }
+    }
+
+    fun confirmServiceCompletion(task: ServiceTask) {
+        viewModelScope.launch {
+            _serviceTaskActionState.value = NetworkResult.Loading
+            when (val res = servicesRepository.confirmServiceCompletion(task)) {
+                is NetworkResult.Success -> {
+                    loadClientServiceRequests()
+                    loadNotifications()
+                    _serviceTaskActionState.value = NetworkResult.Success(Unit, res.message)
+                }
+                is NetworkResult.Error -> _serviceTaskActionState.value = res
+                NetworkResult.Loading -> Unit
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package com.smartsolar.app.data.repository
 import android.content.Context
 import android.net.Uri
 import com.smartsolar.app.data.remote.CancellationRequestDto
+import com.smartsolar.app.data.remote.ConfirmOrderReceiptRequestDto
 import com.smartsolar.app.data.remote.CreateOrderItemRequestDto
 import com.smartsolar.app.data.remote.CreateOrderRequestDto
 import com.smartsolar.app.data.remote.GenericActionRequestDto
@@ -20,6 +21,7 @@ import com.smartsolar.app.data.remote.StatusHistoryEntryDto
 import com.smartsolar.app.data.remote.SubmitProductRatingRequestDto
 import com.smartsolar.app.data.remote.SubmitSellerRatingRequestDto
 import com.smartsolar.app.data.remote.UpdateOrderRequestDto
+import com.smartsolar.app.data.remote.VendorTransactionDto
 import com.smartsolar.app.domain.model.CancellationRequestStatus
 import com.smartsolar.app.domain.model.CartItem
 import com.smartsolar.app.domain.model.Order
@@ -34,6 +36,7 @@ import com.smartsolar.app.domain.model.SellerRatingsSummary
 import com.smartsolar.app.domain.model.SellerReview
 import com.smartsolar.app.domain.model.StatusHistoryEntry
 import com.smartsolar.app.domain.model.VendorDashboardStats
+import com.smartsolar.app.domain.model.VendorTransaction
 import okhttp3.MultipartBody
 
 class CatalogRepository(
@@ -104,7 +107,7 @@ class CatalogRepository(
                     if (live.stock < item.quantity) {
                         return NetworkResult.Error(
                             type = NetworkErrorType.VALIDATION_ERROR,
-                            arabicMessage = "الكمية المطلوبة من \"${live.name}\" (${item.quantity}) تتجاوز المتاح في المخزون (${live.stock}).",
+                            arabicMessage = INSUFFICIENT_STOCK_ARABIC_MESSAGE,
                             phpEndpoint = PhpEndpointContract.FILE_PRODUCTS,
                             needsPhpConfirmation = false
                         )
@@ -145,9 +148,11 @@ class CatalogRepository(
             is NetworkResult.Success -> {
                 val resp = result.data
                 if (!resp.isOperationSuccess()) {
+                    val rawMsg = resp.resolvedMessage()
+                    val safeMsg = sanitizeStockErrorMessage(rawMsg).ifBlank { "تعذر إتمام الطلب على الخادم." }
                     NetworkResult.Error(
                         type = NetworkErrorType.SERVER_ERROR,
-                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر إتمام الطلب على الخادم." },
+                        arabicMessage = safeMsg,
                         phpEndpoint = PhpEndpointContract.FILE_ORDERS
                     )
                 } else {
@@ -164,22 +169,74 @@ class CatalogRepository(
                     NetworkResult.Success(order, resp.resolvedMessage().ifBlank { "تم إرسال الطلب بنجاح." })
                 }
             }
+            is NetworkResult.Error -> {
+                val safeMsg = sanitizeStockErrorMessage(result.arabicMessage)
+                if (safeMsg != result.arabicMessage) {
+                    result.copy(arabicMessage = safeMsg)
+                } else {
+                    result
+                }
+            }
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    data class OrdersFetchResult(
+        val orders: List<Order>,
+        val totalSales: Double? = null,
+        val newOrdersCount: Int? = null,
+        val processingOrdersCount: Int? = null,
+        val completedOrdersCount: Int? = null,
+        val grossProfit: Double? = null,
+        val totalCommission: Double? = null,
+        val netDues: Double? = null,
+        val transactions: List<VendorTransaction> = emptyList()
+    )
+
+    suspend fun confirmOrderReceipt(order: Order): NetworkResult<Order> {
+        val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
+            api.confirmOrderReceipt(ConfirmOrderReceiptRequestDto(id = order.id))
+        }
+        return when (result) {
+            is NetworkResult.Success -> {
+                val resp = result.data
+                if (resp.sessionExpired == true) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.UNAUTHORIZED_SESSION_EXPIRED,
+                        arabicMessage = "انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً.",
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else if (!resp.isOperationSuccess()) {
+                    NetworkResult.Error(
+                        type = NetworkErrorType.SERVER_ERROR,
+                        arabicMessage = resp.resolvedMessage().ifBlank { "تعذر تأكيد استلام الطلب." },
+                        phpEndpoint = PhpEndpointContract.FILE_ORDERS
+                    )
+                } else {
+                    val updated = resp.data?.toDomain()
+                        ?: order.copy(status = OrderStatus.COMPLETED, canConfirmReceiptFromServer = false)
+                    NetworkResult.Success(
+                        updated,
+                        resp.resolvedMessage().ifBlank { "تم تأكيد استلام الطلب بنجاح. يمكنك الآن تقييم المنتج والبائع." }
+                    )
+                }
+            }
             is NetworkResult.Error -> result
             NetworkResult.Loading -> NetworkResult.Loading
         }
     }
 
-    suspend fun fetchOrders(role: String): NetworkResult<Pair<List<Order>, Double?>> {
-        val primary = fetchOrdersRaw(role)
+    suspend fun fetchOrdersWithFinancials(role: String): NetworkResult<OrdersFetchResult> {
+        val primary = fetchOrdersRawWithFinancials(role)
         val shouldFallbackToSessionRole = when (primary) {
-            is NetworkResult.Success -> primary.data.first.isEmpty()
+            is NetworkResult.Success -> primary.data.orders.isEmpty()
             is NetworkResult.Error -> !isFatalSessionOrNetworkError(primary)
             NetworkResult.Loading -> false
         }
         if (shouldFallbackToSessionRole && role.isNotBlank()) {
-            val fallback = fetchOrdersRaw(null)
+            val fallback = fetchOrdersRawWithFinancials(null)
             if (fallback is NetworkResult.Success &&
-                (fallback.data.first.isNotEmpty() || primary !is NetworkResult.Success)
+                (fallback.data.orders.isNotEmpty() || primary !is NetworkResult.Success)
             ) {
                 return fallback
             }
@@ -187,7 +244,7 @@ class CatalogRepository(
         return primary
     }
 
-    private suspend fun fetchOrdersRaw(role: String?): NetworkResult<Pair<List<Order>, Double?>> {
+    private suspend fun fetchOrdersRawWithFinancials(role: String?): NetworkResult<OrdersFetchResult> {
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_ORDERS) {
             api.getOrders(role = role)
         }
@@ -207,17 +264,39 @@ class CatalogRepository(
                         phpEndpoint = PhpEndpointContract.FILE_ORDERS
                     )
                 } else {
-                    val rawOrders = resp.data?.orders
-                        ?: resp.data?.sellerOrders
-                        ?: resp.data?.vendorOrders
-                        ?: resp.data?.items
-                        ?: resp.data?.rows
+                    val payload = resp.data
+                    val rawOrders = payload?.orders
+                        ?: payload?.sellerOrders
+                        ?: payload?.vendorOrders
+                        ?: payload?.items
+                        ?: payload?.rows
                         ?: emptyList()
                     val list = rawOrders.map { it.toDomain() }
-                    NetworkResult.Success(list to resp.data?.totalSales)
+                    val txs = payload?.transactions.orEmpty().map { it.toDomain() }
+                    NetworkResult.Success(
+                        OrdersFetchResult(
+                            orders = list,
+                            totalSales = payload?.totalSales,
+                            newOrdersCount = payload?.newOrdersCount,
+                            processingOrdersCount = payload?.processingOrdersCount,
+                            completedOrdersCount = payload?.completedOrdersCount,
+                            grossProfit = payload?.grossProfit,
+                            totalCommission = payload?.totalCommission,
+                            netDues = payload?.netDues,
+                            transactions = txs
+                        )
+                    )
                 }
             }
             is NetworkResult.Error -> result
+            NetworkResult.Loading -> NetworkResult.Loading
+        }
+    }
+
+    suspend fun fetchOrders(role: String): NetworkResult<Pair<List<Order>, Double?>> {
+        return when (val res = fetchOrdersWithFinancials(role)) {
+            is NetworkResult.Success -> NetworkResult.Success(res.data.orders to res.data.totalSales)
+            is NetworkResult.Error -> res
             NetworkResult.Loading -> NetworkResult.Loading
         }
     }
@@ -663,7 +742,7 @@ class CatalogRepository(
         val actionName = if (productId == null || productId <= 0L) "create" else "update"
         val cleanWattage = wattage.trim()
         val cleanWarranty = warranty.trim()
-        val cleanStatus = status.trim().ifBlank { "available" }
+        val cleanStatus = if (stock > 0) "available" else "out_of_stock"
 
         val result = networkFactory.safeApiCall(PhpEndpointContract.FILE_PRODUCTS) {
             api.saveVendorProductMultipart(
@@ -996,15 +1075,47 @@ class CatalogRepository(
     fun computeVendorStats(
         products: List<Product>,
         orders: List<Order>,
-        serverTotalSales: Double?
+        serverTotalSales: Double?,
+        financials: OrdersFetchResult? = null
     ): VendorDashboardStats {
+        val availableCount = products.count { it.stock > 0 }
+        val outOfStockCount = products.count { it.stock <= 0 }
+        val newOrders = financials?.newOrdersCount ?: orders.count { it.status == OrderStatus.PENDING }
+        val processingOrders = financials?.processingOrdersCount ?: orders.count {
+            it.status in setOf(OrderStatus.CONFIRMED, OrderStatus.PROCESSING, OrderStatus.SHIPPED)
+        }
+        val completedOrders = financials?.completedOrdersCount ?: orders.count { it.status.isFinished }
+        val orderCommissions = orders.mapNotNull { it.commissionAmount }.takeIf { it.isNotEmpty() }?.sum()
+        val orderNets = orders.mapNotNull { it.netAmount }.takeIf { it.isNotEmpty() }?.sum()
+        val orderProfits = orders.mapNotNull { it.grossProfit }.takeIf { it.isNotEmpty() }?.sum()
         return VendorDashboardStats(
             totalProducts = products.size,
-            availableProducts = products.count { it.isAvailable },
+            availableProducts = availableCount,
+            outOfStockProducts = outOfStockCount,
             totalOrders = orders.size,
-            totalSalesAmount = serverTotalSales
+            newOrdersCount = newOrders,
+            processingOrdersCount = processingOrders,
+            completedOrdersCount = completedOrders,
+            totalSalesAmount = financials?.totalSales ?: serverTotalSales,
+            grossProfit = financials?.grossProfit ?: orderProfits,
+            totalCommission = financials?.totalCommission ?: orderCommissions,
+            netDues = financials?.netDues ?: orderNets,
+            transactions = financials?.transactions.orEmpty()
         )
     }
+
+    private fun VendorTransactionDto.toDomain(): VendorTransaction = VendorTransaction(
+        id = id,
+        orderId = orderId,
+        orderNumber = orderNumber.orEmpty(),
+        type = type.orEmpty(),
+        description = description.orEmpty(),
+        grossAmount = grossAmount,
+        commissionAmount = commissionAmount,
+        netAmount = netAmount,
+        status = status.orEmpty(),
+        createdAt = createdAt.orEmpty()
+    )
 
     private fun SellerReviewDto.toDomain(defaultSellerId: Long = 0L): SellerReview {
         val resolvedComment = comment?.takeIf { it.isNotBlank() } ?: review.orEmpty()
@@ -1068,6 +1179,8 @@ class CatalogRepository(
             ratingsCount = ratingCount ?: ratingsCount ?: mappedRatings.size,
             sellerRatingAvg = sellerRatingAvg ?: 0.0,
             sellerRatingCount = sellerRatingCount ?: 0,
+            salesCount = salesCount ?: soldCount ?: 0,
+            images = images.orEmpty().map { networkFactory.resolveAssetUrl(it) }.filter { it.isNotBlank() },
             ratings = mappedRatings
         )
     }
@@ -1137,7 +1250,33 @@ class CatalogRepository(
                 ?: cancellationDecisionNote.orEmpty(),
             cancellationRequestedAt = cancellationRequestedAt.orEmpty(),
             cancellationDecidedAt = cancellationDecidedAt.orEmpty(),
+            canConfirmReceiptFromServer = canConfirmReceipt,
+            receiptConfirmedAt = receiptConfirmedAt.orEmpty(),
+            completedAt = completedAt.orEmpty(),
+            commissionAmount = commissionAmount,
+            commissionRate = commissionRate,
+            netAmount = netAmount ?: sellerPayout,
+            grossProfit = grossProfit,
             items = mappedItems
         )
+    }
+
+    companion object {
+        const val INSUFFICIENT_STOCK_ARABIC_MESSAGE =
+            "عذراً، الكمية المطلوبة غير متوفرة حالياً. يرجى تقليل الكمية أو اختيار منتج آخر."
+
+        fun sanitizeStockErrorMessage(raw: String): String {
+            val lower = raw.trim().lowercase()
+            val mentionsStock = lower.contains("stock") ||
+                lower.contains("insufficient") ||
+                lower.contains("out of stock") ||
+                lower.contains("available quantity") ||
+                lower.contains("مخزون") ||
+                lower.contains("الكمية المطلوبة") ||
+                lower.contains("الكمية المتاحة") ||
+                lower.contains("غير متوفر") ||
+                lower.contains("نفد")
+            return if (mentionsStock) INSUFFICIENT_STOCK_ARABIC_MESSAGE else raw
+        }
     }
 }

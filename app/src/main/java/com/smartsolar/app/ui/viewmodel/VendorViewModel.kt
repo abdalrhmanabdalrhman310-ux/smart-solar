@@ -11,6 +11,8 @@ import com.smartsolar.app.data.repository.CatalogRepository
 import com.smartsolar.app.domain.model.Order
 import com.smartsolar.app.domain.model.Product
 import com.smartsolar.app.domain.model.ProductCategory
+import com.smartsolar.app.domain.model.ProductRatingsSummary
+import com.smartsolar.app.domain.model.SellerRatingsSummary
 import com.smartsolar.app.domain.model.VendorDashboardStats
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +41,14 @@ class VendorViewModel(
     private val _orderStatusUpdateState = MutableStateFlow<NetworkResult<Order>?>(null)
     val orderStatusUpdateState: StateFlow<NetworkResult<Order>?> = _orderStatusUpdateState.asStateFlow()
 
+    private val _sellerRatingsState = MutableStateFlow<NetworkResult<SellerRatingsSummary>>(NetworkResult.Loading)
+    val sellerRatingsState: StateFlow<NetworkResult<SellerRatingsSummary>> = _sellerRatingsState.asStateFlow()
+
+    private val _productRatingsMap = MutableStateFlow<Map<Long, ProductRatingsSummary>>(emptyMap())
+    val productRatingsMap: StateFlow<Map<Long, ProductRatingsSummary>> = _productRatingsMap.asStateFlow()
+
     private var lastServerSalesTotal: Double? = null
+    private var lastFinancials: CatalogRepository.OrdersFetchResult? = null
 
     fun loadVendorDashboard(vendorId: Long) {
         loadVendorProducts(vendorId)
@@ -65,10 +74,11 @@ class VendorViewModel(
             if (showLoading || _ordersState.value !is NetworkResult.Success) {
                 _ordersState.value = NetworkResult.Loading
             }
-            when (val res = catalogRepository.fetchOrders("seller")) {
+            when (val res = catalogRepository.fetchOrdersWithFinancials("seller")) {
                 is NetworkResult.Success -> {
-                    _ordersState.value = NetworkResult.Success(res.data.first)
-                    lastServerSalesTotal = res.data.second
+                    _ordersState.value = NetworkResult.Success(res.data.orders)
+                    lastServerSalesTotal = res.data.totalSales
+                    lastFinancials = res.data
                     recalculateStats()
                 }
                 is NetworkResult.Error -> {
@@ -78,6 +88,32 @@ class VendorViewModel(
                 }
                 NetworkResult.Loading -> Unit
             }
+        }
+    }
+
+    fun loadVendorRatings(sellerId: Long) {
+        viewModelScope.launch {
+            _sellerRatingsState.value = NetworkResult.Loading
+            _sellerRatingsState.value = catalogRepository.fetchSellerRatings(sellerId)
+        }
+        viewModelScope.launch {
+            val products = (_productsState.value as? NetworkResult.Success)?.data
+                ?: (catalogRepository.fetchProducts(mine = true) as? NetworkResult.Success)?.data
+                ?: emptyList()
+            val map = mutableMapOf<Long, ProductRatingsSummary>()
+            products.take(20).forEach { prod ->
+                when (val r = catalogRepository.fetchProductRatings(prod.id)) {
+                    is NetworkResult.Success -> map[prod.id] = r.data
+                    else -> if (prod.ratingsCount > 0 || prod.averageRating > 0.0) {
+                        map[prod.id] = ProductRatingsSummary(
+                            ratings = prod.ratings,
+                            averageRating = prod.averageRating,
+                            ratingsCount = prod.ratingsCount
+                        )
+                    }
+                }
+            }
+            _productRatingsMap.value = map
         }
     }
 
@@ -138,7 +174,7 @@ class VendorViewModel(
         imageUri: Uri?,
         wattage: String = "",
         warranty: String = "",
-        status: String = "available"
+        @Suppress("UNUSED_PARAMETER") status: String = "available"
     ) {
         val price = priceText.trim().toDoubleOrNull()
         val stock = stockText.trim().toIntOrNull()
@@ -155,6 +191,8 @@ class VendorViewModel(
             return
         }
 
+        val safeStock = stock ?: 0
+        val derivedStatus = if (safeStock > 0) "available" else "out_of_stock"
         viewModelScope.launch {
             _productMutationState.value = NetworkResult.Loading
             val res = catalogRepository.saveVendorProduct(
@@ -163,11 +201,11 @@ class VendorViewModel(
                 description = description,
                 category = category,
                 price = price ?: 0.0,
-                stock = stock ?: 0,
+                stock = safeStock,
                 imageUri = imageUri,
                 wattage = wattage,
                 warranty = warranty,
-                status = status
+                status = derivedStatus
             )
             if (res is NetworkResult.Success) {
                 loadVendorProducts(currentVendorId)
@@ -198,7 +236,7 @@ class VendorViewModel(
     private fun recalculateStats() {
         val products = (_productsState.value as? NetworkResult.Success)?.data.orEmpty()
         val orders = (_ordersState.value as? NetworkResult.Success)?.data.orEmpty()
-        _stats.value = catalogRepository.computeVendorStats(products, orders, lastServerSalesTotal)
+        _stats.value = catalogRepository.computeVendorStats(products, orders, lastServerSalesTotal, lastFinancials)
     }
 
     companion object {

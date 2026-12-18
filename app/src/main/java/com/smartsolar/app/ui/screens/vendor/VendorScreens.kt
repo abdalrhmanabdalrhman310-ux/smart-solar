@@ -27,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -98,7 +100,9 @@ fun VendorHomeScreen(
     onAddProduct: () -> Unit,
     onManageProducts: () -> Unit,
     onViewOrders: () -> Unit,
-    onOpenServerSettings: () -> Unit
+    onOpenServerSettings: () -> Unit,
+    onOpenRatings: () -> Unit = {},
+    onOpenEarnings: () -> Unit = {}
 ) {
     val stats by vendorViewModel.stats.collectAsState()
     val productsState by vendorViewModel.productsState.collectAsState()
@@ -153,15 +157,38 @@ fun VendorHomeScreen(
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                VendorStatCard("عدد المنتجات", "${stats.totalProducts}", Modifier.weight(1f))
                 VendorStatCard("المنتجات المتاحة", "${stats.availableProducts}", Modifier.weight(1f))
+                VendorStatCard("نفد المخزون", "${stats.outOfStockProducts}", Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                VendorStatCard("الطلبات", "${stats.totalOrders}", Modifier.weight(1f))
+                VendorStatCard("طلبات جديدة", "${stats.newOrdersCount}", Modifier.weight(1f))
+                VendorStatCard("قيد المعالجة", "${stats.processingOrdersCount}", Modifier.weight(1f))
+                VendorStatCard("مكتملة", "${stats.completedOrdersCount}", Modifier.weight(1f))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 VendorStatCard(
                     "إجمالي المبيعات",
-                    stats.totalSalesAmount?.let { YemenLocaleUtils.formatYer(it) } ?: "غير متوفرة",
+                    stats.totalSalesAmount?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
+                    Modifier.weight(1f)
+                )
+                VendorStatCard(
+                    "الأرباح",
+                    stats.grossProfit?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
+                    Modifier.weight(1f)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                VendorStatCard(
+                    "العمولات",
+                    stats.totalCommission?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
+                    Modifier.weight(1f)
+                )
+                VendorStatCard(
+                    "صافي المستحقات",
+                    stats.netDues?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
                     Modifier.weight(1f)
                 )
             }
@@ -183,6 +210,25 @@ fun VendorHomeScreen(
                     modifier = Modifier.weight(1f).height(48.dp)
                 ) {
                     Text("إدارة منتجاتي")
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    onClick = onOpenRatings,
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("vendor_home_open_ratings")
+                ) {
+                    Icon(Icons.Default.Star, contentDescription = null, tint = SolarGreenDark, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("تقييماتي")
+                }
+                OutlinedButton(
+                    onClick = onOpenEarnings,
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("vendor_home_open_earnings")
+                ) {
+                    Icon(Icons.Default.Payments, contentDescription = null, tint = SolarGreenDark, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("الأرباح والعمولات")
                 }
             }
         }
@@ -259,6 +305,7 @@ fun VendorProductsScreen(
     var productToDelete by remember { mutableStateOf<Product?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf(ProductCategory.ALL) }
+    var outOfStockOnly by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(session.userId) {
         vendorViewModel.loadVendorProducts(session.userId)
@@ -303,6 +350,19 @@ fun VendorProductsScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    val outCount = (productsState as? NetworkResult.Success)?.data?.count { it.isOutOfStock } ?: 0
+                    FilterChip(
+                        selected = outOfStockOnly,
+                        onClick = { outOfStockOnly = !outOfStockOnly },
+                        label = { Text("نفد المخزون ($outCount)") },
+                        modifier = Modifier.testTag("vendor_filter_out_of_stock"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SolarRedError,
+                            selectedLabelColor = SolarWhite
+                        )
+                    )
+                }
                 items(ProductCategory.entries) { cat ->
                     FilterChip(
                         selected = selectedCategory == cat,
@@ -314,13 +374,14 @@ fun VendorProductsScreen(
                         )
                     )
                 }
-                if (selectedCategory != ProductCategory.ALL || searchQuery.isNotBlank()) {
+                if (selectedCategory != ProductCategory.ALL || searchQuery.isNotBlank() || outOfStockOnly) {
                     item {
                         FilterChip(
                             selected = false,
                             onClick = {
                                 selectedCategory = ProductCategory.ALL
                                 searchQuery = ""
+                                outOfStockOnly = false
                             },
                             label = { Text("إعادة ضبط") },
                             modifier = Modifier.testTag("vendor_products_reset_filter")
@@ -340,10 +401,11 @@ fun VendorProductsScreen(
                 is NetworkResult.Success -> {
                     val filteredProducts = state.data.filter { prod ->
                         val catMatch = selectedCategory == ProductCategory.ALL || prod.category == selectedCategory
+                        val stockMatch = !outOfStockOnly || prod.isOutOfStock
                         val qMatch = searchQuery.isBlank() ||
                             prod.name.contains(searchQuery, ignoreCase = true) ||
                             prod.description.contains(searchQuery, ignoreCase = true)
-                        catMatch && qMatch
+                        catMatch && stockMatch && qMatch
                     }
                     if (state.data.isEmpty()) {
                         EmptyStateView(
@@ -360,6 +422,7 @@ fun VendorProductsScreen(
                             onActionClick = {
                                 selectedCategory = ProductCategory.ALL
                                 searchQuery = ""
+                                outOfStockOnly = false
                             }
                         )
                     } else {
@@ -480,12 +543,9 @@ fun VendorProductFormScreen(
     var warranty by rememberSaveable(editingProduct?.id) {
         mutableStateOf(editingProduct?.warranty.orEmpty())
     }
-    var productStatus by rememberSaveable(editingProduct?.id) {
-        mutableStateOf(
-            if (editingProduct?.isProductStatusAvailable == false) "unavailable" else "available"
-        )
-    }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
+    val parsedStock = stockText.trim().toIntOrNull() ?: 0
+    val autoDerivedStatus = if (parsedStock > 0) "available" else "out_of_stock"
 
     LaunchedEffect(mutationState) {
         if (mutationState is NetworkResult.Success) {
@@ -593,27 +653,16 @@ fun VendorProductFormScreen(
                         )
                     }
 
-                    Text("حالة توفر المنتج", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = productStatus == "available",
-                            onClick = { productStatus = "available" },
-                            label = { Text("متوفر") },
-                            modifier = Modifier.testTag("vendor_product_status_available"),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SolarGreenPrimary,
-                                selectedLabelColor = SolarWhite
-                            )
-                        )
-                        FilterChip(
-                            selected = productStatus == "unavailable",
-                            onClick = { productStatus = "unavailable" },
-                            label = { Text("غير متوفر") },
-                            modifier = Modifier.testTag("vendor_product_status_unavailable"),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SolarRedError,
-                                selectedLabelColor = SolarWhite
-                            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("حالة التوفر (تلقائية حسب المخزون)", style = MaterialTheme.typography.titleSmall)
+                        StatusPill(
+                            label = if (parsedStock > 0) "متوفر تلقائياً" else "نفد المخزون",
+                            background = if (parsedStock > 0) SolarGreenLight else SolarRedSoft,
+                            foreground = if (parsedStock > 0) SolarGreenDark else SolarRedError
                         )
                     }
 
@@ -650,7 +699,7 @@ fun VendorProductFormScreen(
                                 imageUri = imageUri,
                                 wattage = wattage,
                                 warranty = warranty,
-                                status = productStatus
+                                status = autoDerivedStatus
                             )
                         },
                         enabled = !isSaving,

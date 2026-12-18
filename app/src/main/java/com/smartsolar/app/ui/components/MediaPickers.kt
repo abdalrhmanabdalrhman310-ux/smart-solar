@@ -1,5 +1,8 @@
 package com.smartsolar.app.ui.components
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.Icon
@@ -30,19 +34,31 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
+import com.smartsolar.app.ui.theme.SolarRedError
 import com.smartsolar.app.ui.theme.SolarSurfaceSubtle
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Zero-permission Android Photo Picker field for single image selection
@@ -319,3 +335,153 @@ fun MultiAttachmentPickerField(
         }
     }
 }
+
+private fun createCameraImageUri(context: Context, prefix: String): Uri? {
+    return runCatching {
+        val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+        val file = File(dir, "${prefix}_${stamp}.jpg")
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }.getOrNull()
+}
+
+/**
+ * Camera (with runtime CAMERA permission + FileProvider) + zero-permission Gallery picker
+ * for engineer before/after work verification photos.
+ */
+@Composable
+fun BeforeAfterPhotoPickerField(
+    label: String,
+    photoTypeTag: String,
+    selectedUris: List<Uri>,
+    onImagesChanged: (List<Uri>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var permissionDeniedNote by remember { mutableStateOf<String?>(null) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            permissionDeniedNote = null
+            onImagesChanged((selectedUris + uris).distinct().take(5))
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val captured = pendingCameraUri
+        if (success && captured != null) {
+            permissionDeniedNote = null
+            onImagesChanged((selectedUris + captured).distinct().take(5))
+        }
+        pendingCameraUri = null
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            permissionDeniedNote = null
+            val uri = createCameraImageUri(context, photoTypeTag)
+            if (uri != null) {
+                pendingCameraUri = uri
+                cameraLauncher.launch(uri)
+            } else {
+                permissionDeniedNote = "تعذر إنشاء ملف الصورة المؤقت للكاميرا."
+            }
+        } else {
+            permissionDeniedNote = "تم رفض إذن الكاميرا. يمكنك اختيار الصور من المعرض بدلاً من ذلك."
+        }
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = SolarSurfaceSubtle,
+        border = BorderStroke(1.dp, SolarBorderLight)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(text = label, style = MaterialTheme.typography.titleSmall, color = SolarTextPrimary)
+            Text(
+                text = "${selectedUris.size} / 5 صور مختارة",
+                style = MaterialTheme.typography.bodySmall,
+                color = SolarTextSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val hasPerm = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPerm) {
+                            val uri = createCameraImageUri(context, photoTypeTag)
+                            if (uri != null) {
+                                pendingCameraUri = uri
+                                cameraLauncher.launch(uri)
+                            } else {
+                                permissionDeniedNote = "تعذر إنشاء ملف الصورة المؤقت للكاميرا."
+                            }
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    modifier = Modifier.weight(1f).testTag("camera_picker_$photoTypeTag")
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("التقاط صورة")
+                }
+                OutlinedButton(
+                    onClick = {
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier.weight(1f).testTag("gallery_picker_$photoTypeTag")
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("المعرض")
+                }
+            }
+            permissionDeniedNote?.let { note ->
+                Text(text = note, style = MaterialTheme.typography.bodySmall, color = SolarRedError)
+            }
+            if (selectedUris.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(selectedUris) { uri ->
+                        Box {
+                            AsyncImage(
+                                model = uri,
+                                contentDescription = label,
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                            IconButton(
+                                onClick = { onImagesChanged(selectedUris - uri) },
+                                modifier = Modifier.align(Alignment.TopEnd)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "حذف الصورة",
+                                    tint = SolarTextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

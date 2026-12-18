@@ -1,13 +1,16 @@
 package com.smartsolar.app.ui.viewmodel
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.smartsolar.app.AppContainer
 import com.smartsolar.app.data.local.SessionPreferencesManager
+import com.smartsolar.app.data.remote.NetworkErrorType
 import com.smartsolar.app.data.remote.NetworkResult
 import com.smartsolar.app.data.repository.ServicesRepository
 import com.smartsolar.app.domain.model.EngineerAvailability
+import com.smartsolar.app.domain.model.EngineerProfile
 import com.smartsolar.app.domain.model.EngineerRating
 import com.smartsolar.app.domain.model.ServiceTask
 import com.smartsolar.app.domain.model.TaskStatus
@@ -38,6 +41,9 @@ class EngineerViewModel(
 
     private val _ratingsState = MutableStateFlow<NetworkResult<List<EngineerRating>>>(NetworkResult.Loading)
     val ratingsState: StateFlow<NetworkResult<List<EngineerRating>>> = _ratingsState.asStateFlow()
+
+    private val _engineerProfileState = MutableStateFlow<EngineerProfile?>(null)
+    val engineerProfileState: StateFlow<EngineerProfile?> = _engineerProfileState.asStateFlow()
 
     private var syncedUserId: Long = -1L
     private var cachedResolvedEngineerId: Long = 0L
@@ -77,6 +83,7 @@ class EngineerViewModel(
                 }
                 if (matched != null) {
                     cachedResolvedEngineerId = matched.id
+                    _engineerProfileState.value = matched
                     if (matched.fullName.isNotBlank()) {
                         resolvedName = matched.fullName
                     }
@@ -163,6 +170,69 @@ class EngineerViewModel(
             currentEmail = currentEmail,
             currentFullName = currentFullName
         )
+    }
+
+    fun rejectTask(
+        task: ServiceTask,
+        reason: String,
+        currentUserId: Long,
+        currentEngineerId: Long = 0L,
+        currentEmail: String = "",
+        currentFullName: String = ""
+    ) {
+        viewModelScope.launch {
+            _taskActionResult.value = NetworkResult.Loading
+            val res = servicesRepository.rejectTask(task, reason)
+            if (res is NetworkResult.Success) {
+                _selectedTask.value = res.data
+                loadAssignedTasks(currentUserId, currentEngineerId, currentEmail, currentFullName)
+            }
+            _taskActionResult.value = res
+        }
+    }
+
+    fun submitCompletionReport(
+        task: ServiceTask,
+        reportText: String,
+        executionDate: String,
+        beforeImageUris: List<Uri>,
+        afterImageUris: List<Uri>,
+        currentUserId: Long,
+        currentEngineerId: Long = 0L,
+        currentEmail: String = "",
+        currentFullName: String = ""
+    ) {
+        if (reportText.trim().length < 5) {
+            _taskActionResult.value = NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "يرجى كتابة وصف واضح للأعمال المنفذة في التقرير (5 أحرف على الأقل)."
+            )
+            return
+        }
+        val hasBefore = beforeImageUris.isNotEmpty() || task.beforeImages.isNotEmpty()
+        val hasAfter = afterImageUris.isNotEmpty() || task.afterImages.isNotEmpty()
+        if (task.requiresPhotos && (!hasBefore || !hasAfter)) {
+            _taskActionResult.value = NetworkResult.Error(
+                type = NetworkErrorType.VALIDATION_ERROR,
+                arabicMessage = "هذا الطلب يتطلب إرفاق صور قبل العمل وبعد العمل قبل إرسال تقرير الإنجاز."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _taskActionResult.value = NetworkResult.Loading
+            val res = servicesRepository.submitTaskCompletionReport(
+                task = task,
+                reportText = reportText,
+                executionDate = executionDate,
+                beforeImageUris = beforeImageUris,
+                afterImageUris = afterImageUris
+            )
+            if (res is NetworkResult.Success) {
+                _selectedTask.value = res.data
+                loadAssignedTasks(currentUserId, currentEngineerId, currentEmail, currentFullName)
+            }
+            _taskActionResult.value = res
+        }
     }
 
     private fun performTaskUpdate(

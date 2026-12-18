@@ -321,16 +321,17 @@ class SolarScreensRobolectricTest {
             composeTestRule.onNodeWithTag("rate_seller_button_101").assertIsDisplayed()
             assertTrue(composeTestRule.onAllNodesWithTag("hide_order_button_101").fetchSemanticsNodes().isEmpty())
             assertTrue(composeTestRule.onAllNodesWithTag("hide_order_button_102").fetchSemanticsNodes().isEmpty())
-            composeTestRule.onNodeWithTag("hide_order_button_103").performScrollTo().assertIsDisplayed()
-            composeTestRule.onNodeWithTag("rate_seller_button_104_50").performScrollTo().assertIsDisplayed()
-            composeTestRule.onNodeWithTag("rate_seller_button_104_60").performScrollTo().assertIsDisplayed()
 
-            // Inspect completed order -> shows rate product CTA
+            // Inspect completed order 101 while it is composed in the LazyColumn viewport
             composeTestRule.onNodeWithTag("track_order_button_101").performScrollTo().performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithText("قيّم المنتج").assertIsDisplayed()
             composeTestRule.onNodeWithText("إغلاق").performClick()
             composeTestRule.waitForIdle()
+
+            composeTestRule.onNodeWithTag("hide_order_button_103").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("rate_seller_button_104_50").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("rate_seller_button_104_60").performScrollTo().assertIsDisplayed()
 
             // Switch to Services tab -> ONLY cancelled task 203 has hide button (NOT completed 201 or pending 202)
             composeTestRule.onNodeWithTag("orders_tab_services").performClick()
@@ -585,7 +586,7 @@ class SolarScreensRobolectricTest {
     }
 
     @Test
-    fun `vendor product form renders wattage warranty and availability status fields`() {
+    fun `vendor product form renders wattage warranty and auto stock availability pill`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val container = AppContainer(app)
         val vendorVm = VendorViewModel(container.catalogRepository)
@@ -604,8 +605,10 @@ class SolarScreensRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("vendor_product_wattage_input").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("vendor_product_warranty_input").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vendor_product_status_available").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vendor_product_status_unavailable").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("حالة التوفر (تلقائية حسب المخزون)").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("نفد المخزون").performScrollTo().assertIsDisplayed()
+        org.junit.Assert.assertEquals(0, composeTestRule.onAllNodesWithTag("vendor_product_status_available").fetchSemanticsNodes().size)
+        org.junit.Assert.assertEquals(0, composeTestRule.onAllNodesWithTag("vendor_product_status_unavailable").fetchSemanticsNodes().size)
     }
 
     @Test
