@@ -82,12 +82,16 @@ import com.smartsolar.app.ui.components.YemeniCitySelectorField
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
+import com.smartsolar.app.ui.components.SolarButtonShape
+import com.smartsolar.app.ui.components.SolarInputFieldShape
+import com.smartsolar.app.ui.components.solarOutlinedTextFieldColors
 import com.smartsolar.app.ui.viewmodel.AuthModeTab
 import com.smartsolar.app.ui.viewmodel.AuthViewModel
 
@@ -115,62 +119,75 @@ fun AuthScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(SolarBackground)
+            .background(SolarWhite)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(modifier = Modifier.widthIn(max = 560.dp)) {
-            // Header
+            // Top Utility Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onContinueAsGuest != null) {
+                    TextButton(
+                        onClick = onContinueAsGuest,
+                        modifier = Modifier.testTag("auth_browse_guest_button")
+                    ) {
+                        Text("تصفح كزائر", color = SolarGreenDark)
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                IconButton(
+                    onClick = onOpenServerSettings,
+                    modifier = Modifier.testTag("auth_server_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "إعدادات خادم PHP",
+                        tint = SolarGreenDark
+                    )
+                }
+            }
+
+            // Centered Smart Solar Brand Mark
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = SolarGreenLight.copy(alpha = 0.6f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SolarBorderLight),
+                    modifier = Modifier.size(76.dp)
+                ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_smart_solar_mark),
                         contentDescription = "شعار Smart Solar",
                         modifier = Modifier
-                            .size(48.dp)
-                            .clip(RoundedCornerShape(12.dp)),
+                            .fillMaxSize()
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(16.dp)),
                         contentScale = ContentScale.Crop
                     )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "الطاقة الشمسية الذكية",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SolarTextPrimary
-                        )
-                        Text(
-                            text = "بوابة الدخول والتسجيل",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SolarTextSecondary
-                        )
-                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (onContinueAsGuest != null) {
-                        TextButton(
-                            onClick = onContinueAsGuest,
-                            modifier = Modifier.testTag("auth_browse_guest_button")
-                        ) {
-                            Text("تصفح كزائر", color = SolarGreenDark)
-                        }
-                    }
-                    IconButton(
-                        onClick = onOpenServerSettings,
-                        modifier = Modifier.testTag("auth_server_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "إعدادات خادم PHP",
-                            tint = SolarGreenDark
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Smart Solar",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = SolarGreenDark
+                )
+                Text(
+                    text = "مرحباً بك في بوابة الطاقة الشمسية الذكية",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SolarTextSecondary
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -337,17 +354,24 @@ private fun LoginForm(
     var rememberSession by rememberSaveable { mutableStateOf(true) }
 
     Text(
-        text = "تسجيل الدخول إلى حسابك",
+        text = "تسجيل الدخول",
         style = MaterialTheme.typography.headlineSmall,
         color = SolarTextPrimary
+    )
+    Text(
+        text = "أدخل بيانات حسابك للمتابعة إلى خدمات المنصة.",
+        style = MaterialTheme.typography.bodySmall,
+        color = SolarTextSecondary
     )
     OutlinedTextField(
         value = email,
         onValueChange = { email = it },
         label = { Text("البريد الإلكتروني") },
-        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = SolarGreenPrimary) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         singleLine = true,
+        shape = SolarInputFieldShape,
+        colors = solarOutlinedTextFieldColors(),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("login_email_input")
@@ -356,7 +380,7 @@ private fun LoginForm(
         value = password,
         onValueChange = { password = it },
         label = { Text("كلمة المرور") },
-        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = SolarGreenPrimary) },
         trailingIcon = {
             IconButton(
                 onClick = { showPassword = !showPassword },
@@ -364,13 +388,16 @@ private fun LoginForm(
             ) {
                 Icon(
                     imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                    contentDescription = if (showPassword) "إخفاء كلمة المرور" else "إظهار كلمة المرور",
+                    tint = SolarTextSecondary
                 )
             }
         },
         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
         singleLine = true,
+        shape = SolarInputFieldShape,
+        colors = solarOutlinedTextFieldColors(),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("login_password_input")
@@ -395,9 +422,10 @@ private fun LoginForm(
     Button(
         onClick = { onSubmit(email, password, rememberSession) },
         enabled = !isLoading,
+        shape = SolarButtonShape,
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(52.dp)
             .testTag("login_submit_button"),
         colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
     ) {

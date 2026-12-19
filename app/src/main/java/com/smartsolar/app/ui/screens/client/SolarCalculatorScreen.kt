@@ -78,6 +78,7 @@ import com.smartsolar.app.ui.components.InlineResultBanner
 import com.smartsolar.app.ui.components.LoadingStateView
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
+import com.smartsolar.app.ui.components.SolarDeleteConfirmDialog
 import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
@@ -999,26 +1000,16 @@ fun SolarCalculatorScreen(
     }
 
     pendingDeleteDesign?.let { designToDelete ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteDesign = null },
-            title = { Text("حذف التصميم المحفوظ") },
-            text = { Text("هل أنت متأكد من رغبتك في حذف التصميم \"${designToDelete.title}\"؟") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clientViewModel.deleteSavedSolarDesign(designToDelete.id)
-                        pendingDeleteDesign = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError)
-                ) {
-                    Text("حذف")
-                }
+        SolarDeleteConfirmDialog(
+            title = "هل أنت متأكد من الحذف؟",
+            message = "هل أنت متأكد من رغبتك في حذف التصميم \"${designToDelete.title}\"؟",
+            confirmText = "حذف",
+            dismissText = "إلغاء",
+            onConfirm = {
+                clientViewModel.deleteSavedSolarDesign(designToDelete.id)
+                pendingDeleteDesign = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteDesign = null }) {
-                    Text("إلغاء")
-                }
-            }
+            onDismiss = { pendingDeleteDesign = null }
         )
     }
 }

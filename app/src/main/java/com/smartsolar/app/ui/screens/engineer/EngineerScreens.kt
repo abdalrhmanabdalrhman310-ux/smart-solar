@@ -84,17 +84,31 @@ import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.components.TaskStatusBadge
 import com.smartsolar.app.ui.components.TrackingTimelineView
+import androidx.compose.material.icons.filled.Assignment
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Engineering
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.PendingActions
+import com.smartsolar.app.ui.components.SolarHeroStatBanner
+import com.smartsolar.app.ui.components.SolarStatTile
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBlueInfo
+import com.smartsolar.app.ui.theme.SolarBlueSoft
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
+import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
+import com.smartsolar.app.ui.theme.SolarPurpleSoft
+import com.smartsolar.app.ui.theme.SolarPurpleStats
 import com.smartsolar.app.ui.theme.SolarRedError
 import com.smartsolar.app.ui.theme.SolarRedSoft
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
+import com.smartsolar.app.ui.theme.SolarYellowInfo
+import com.smartsolar.app.ui.theme.SolarYellowSoft
 import com.smartsolar.app.ui.viewmodel.EngineerViewModel
 
 @Composable
@@ -221,24 +235,73 @@ fun EngineerHomeScreen(
             }
         }
 
-        // Dashboard Counters
+        // Hero KPI Banner + Colored Dashboard Counters
         item {
+            SolarHeroStatBanner(
+                title = "إجمالي المهام المسندة",
+                value = "${allTasks.size}",
+                subtitle = "مكتملة: $completedCount • قيد التنفيذ: $inProgressCount",
+                icon = Icons.Default.Engineering
+            )
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                EngineerStatCard("جديدة", "$pendingCount", Modifier.weight(1f))
-                EngineerStatCard("مقبولة", "$acceptedCount", Modifier.weight(1f))
-                EngineerStatCard("قيد التنفيذ", "$inProgressCount", Modifier.weight(1f))
+                SolarStatTile(
+                    title = "جديدة",
+                    value = "$pendingCount",
+                    accentColor = SolarYellowInfo,
+                    softBackground = SolarYellowSoft,
+                    icon = Icons.Default.HourglassEmpty,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "مقبولة",
+                    value = "$acceptedCount",
+                    accentColor = SolarBlueInfo,
+                    softBackground = SolarBlueSoft,
+                    icon = Icons.Default.Assignment,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "قيد التنفيذ",
+                    value = "$inProgressCount",
+                    accentColor = SolarAmberAccent,
+                    softBackground = SolarAmberSoft,
+                    icon = Icons.Default.PendingActions,
+                    modifier = Modifier.weight(1f)
+                )
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                EngineerStatCard("مكتملة", "$completedCount", Modifier.weight(1f))
-                EngineerStatCard("مرفوضة", "$rejectedCount", Modifier.weight(1f))
-                EngineerStatCard("الإجمالي", "${allTasks.size}", Modifier.weight(1f))
+                SolarStatTile(
+                    title = "مكتملة",
+                    value = "$completedCount",
+                    accentColor = SolarGreenPrimary,
+                    softBackground = SolarGreenLight,
+                    icon = Icons.Default.CheckCircle,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "مرفوضة",
+                    value = "$rejectedCount",
+                    accentColor = SolarRedError,
+                    softBackground = SolarRedSoft,
+                    icon = Icons.Default.Cancel,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "التقييم",
+                    value = engineerProfile?.averageRating?.takeIf { it > 0.0 }?.let { "%.1f".format(it) } ?: "-",
+                    accentColor = SolarPurpleStats,
+                    softBackground = SolarPurpleSoft,
+                    icon = Icons.Default.ThumbUp,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
 

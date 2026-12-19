@@ -81,16 +81,32 @@ import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.WarningAmber
+import com.smartsolar.app.ui.components.SolarDeleteConfirmDialog
+import com.smartsolar.app.ui.components.SolarHeroStatBanner
+import com.smartsolar.app.ui.components.SolarStatTile
+import com.smartsolar.app.ui.theme.SolarAmberAccent
+import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBlueInfo
+import com.smartsolar.app.ui.theme.SolarBlueSoft
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
+import com.smartsolar.app.ui.theme.SolarPurpleSoft
+import com.smartsolar.app.ui.theme.SolarPurpleStats
 import com.smartsolar.app.ui.theme.SolarRedError
 import com.smartsolar.app.ui.theme.SolarRedSoft
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
+import com.smartsolar.app.ui.theme.SolarYellowInfo
+import com.smartsolar.app.ui.theme.SolarYellowSoft
 import com.smartsolar.app.ui.viewmodel.VendorViewModel
 
 @Composable
@@ -156,40 +172,75 @@ fun VendorHomeScreen(
         }
 
         item {
+            SolarHeroStatBanner(
+                title = "إجمالي المبيعات (من الخادم)",
+                value = stats.totalSalesAmount?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
+                subtitle = "صافي المستحقات: ${stats.netDues?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل"}",
+                icon = Icons.Default.Payments
+            )
+            Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                VendorStatCard("المنتجات المتاحة", "${stats.availableProducts}", Modifier.weight(1f))
-                VendorStatCard("نفد المخزون", "${stats.outOfStockProducts}", Modifier.weight(1f))
+                SolarStatTile(
+                    title = "المنتجات المتاحة",
+                    value = "${stats.availableProducts}",
+                    accentColor = SolarGreenPrimary,
+                    softBackground = SolarGreenLight,
+                    icon = Icons.Default.Inventory2,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "نفد المخزون",
+                    value = "${stats.outOfStockProducts}",
+                    accentColor = SolarRedError,
+                    softBackground = SolarRedSoft,
+                    icon = Icons.Default.WarningAmber,
+                    modifier = Modifier.weight(1f)
+                )
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                VendorStatCard("طلبات جديدة", "${stats.newOrdersCount}", Modifier.weight(1f))
-                VendorStatCard("قيد المعالجة", "${stats.processingOrdersCount}", Modifier.weight(1f))
-                VendorStatCard("مكتملة", "${stats.completedOrdersCount}", Modifier.weight(1f))
+                SolarStatTile(
+                    title = "طلبات جديدة",
+                    value = "${stats.newOrdersCount}",
+                    accentColor = SolarYellowInfo,
+                    softBackground = SolarYellowSoft,
+                    icon = Icons.Default.HourglassEmpty,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "قيد المعالجة",
+                    value = "${stats.processingOrdersCount}",
+                    accentColor = SolarAmberAccent,
+                    softBackground = SolarAmberSoft,
+                    icon = Icons.Default.ReceiptLong,
+                    modifier = Modifier.weight(1f)
+                )
+                SolarStatTile(
+                    title = "مكتملة",
+                    value = "${stats.completedOrdersCount}",
+                    accentColor = SolarBlueInfo,
+                    softBackground = SolarBlueSoft,
+                    icon = Icons.Default.CheckCircle,
+                    modifier = Modifier.weight(1f)
+                )
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                VendorStatCard(
-                    "إجمالي المبيعات",
-                    stats.totalSalesAmount?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
-                    Modifier.weight(1f)
+                SolarStatTile(
+                    title = "الأرباح",
+                    value = stats.grossProfit?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
+                    accentColor = SolarPurpleStats,
+                    softBackground = SolarPurpleSoft,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f)
                 )
-                VendorStatCard(
-                    "الأرباح",
-                    stats.grossProfit?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
-                    Modifier.weight(1f)
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                VendorStatCard(
-                    "العمولات",
-                    stats.totalCommission?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
-                    Modifier.weight(1f)
-                )
-                VendorStatCard(
-                    "صافي المستحقات",
-                    stats.netDues?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
-                    Modifier.weight(1f)
+                SolarStatTile(
+                    title = "العمولات",
+                    value = stats.totalCommission?.let { YemenLocaleUtils.formatYer(it) } ?: "غير مرسل",
+                    accentColor = SolarRedError,
+                    softBackground = SolarRedSoft,
+                    icon = Icons.Default.Payments,
+                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -494,24 +545,16 @@ fun VendorProductsScreen(
     }
 
     productToDelete?.let { product ->
-        AlertDialog(
-            onDismissRequest = { productToDelete = null },
-            title = { Text("تأكيد حذف المنتج") },
-            text = { Text("هل أنت متأكد من حذف \"${product.name}\" نهائياً من متجرك؟") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        vendorViewModel.deleteProduct(session.userId, product)
-                        productToDelete = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError)
-                ) {
-                    Text("حذف")
-                }
+        SolarDeleteConfirmDialog(
+            title = "هل أنت متأكد من الحذف؟",
+            message = "سيتم حذف \"${product.name}\" نهائياً من منتجات متجرك.",
+            confirmText = "حذف",
+            dismissText = "إلغاء",
+            onConfirm = {
+                vendorViewModel.deleteProduct(session.userId, product)
+                productToDelete = null
             },
-            dismissButton = {
-                TextButton(onClick = { productToDelete = null }) { Text("إلغاء") }
-            }
+            onDismiss = { productToDelete = null }
         )
     }
 }

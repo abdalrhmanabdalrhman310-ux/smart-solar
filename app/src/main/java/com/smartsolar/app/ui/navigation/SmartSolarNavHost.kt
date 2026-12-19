@@ -161,34 +161,53 @@ fun SmartSolarRoot(container: AppContainer) {
     Scaffold(
         bottomBar = {
             if (activeBottomItems.isNotEmpty()) {
-                NavigationBar(
-                    containerColor = SolarWhite,
-                    windowInsets = WindowInsets.navigationBars
+                androidx.compose.material3.Surface(
+                    color = SolarWhite,
+                    shadowElevation = androidx.compose.ui.unit.Dp(6f),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(
+                        topStart = androidx.compose.ui.unit.Dp(20f),
+                        topEnd = androidx.compose.ui.unit.Dp(20f)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        androidx.compose.ui.unit.Dp(1f),
+                        com.smartsolar.app.ui.theme.SolarBorderLight
+                    )
                 ) {
-                    activeBottomItems.forEach { item ->
-                        val selected = currentRoute == item.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navController.navigate(item.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
+                    NavigationBar(
+                        containerColor = SolarWhite,
+                        tonalElevation = androidx.compose.ui.unit.Dp(0f),
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        activeBottomItems.forEach { item ->
+                            val selected = currentRoute == item.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(item.route) {
+                                        popUpTo(navController.graph.findStartDestination().id) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
-                            label = { Text(item.label) },
-                            modifier = Modifier.testTag(item.testTag),
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = SolarGreenDark,
-                                selectedTextColor = SolarGreenDark,
-                                indicatorColor = SolarGreenLight,
-                                unselectedIconColor = SolarTextSecondary,
-                                unselectedTextColor = SolarTextSecondary
+                                },
+                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                label = {
+                                    Text(
+                                        text = item.label,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier.testTag(item.testTag),
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = com.smartsolar.app.ui.theme.SolarGreenPrimary,
+                                    selectedTextColor = com.smartsolar.app.ui.theme.SolarGreenPrimary,
+                                    indicatorColor = SolarGreenLight,
+                                    unselectedIconColor = SolarTextSecondary,
+                                    unselectedTextColor = SolarTextSecondary
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

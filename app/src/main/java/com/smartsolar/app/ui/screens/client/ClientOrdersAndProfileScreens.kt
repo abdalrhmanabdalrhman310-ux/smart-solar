@@ -108,6 +108,7 @@ import com.smartsolar.app.ui.components.SingleImagePickerField
 import com.smartsolar.app.ui.components.SmartSolarTopBar
 import com.smartsolar.app.ui.components.SolarCard
 import com.smartsolar.app.ui.components.SolarDatePickerField
+import com.smartsolar.app.ui.components.SolarDeleteConfirmDialog
 import com.smartsolar.app.ui.components.SolarNetworkImage
 import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.components.TaskStatusBadge
@@ -714,25 +715,17 @@ fun ClientOrdersScreen(
     }
 
     pendingHideOrder?.let { order ->
-        AlertDialog(
-            onDismissRequest = { pendingHideOrder = null },
-            title = { Text("إخفاء الطلب الملغى") },
-            text = { Text("هل تريد إخفاء الطلب الملغى رقم ${order.orderNumber} من قائمتك؟ سيبقى الطلب محفوظاً في سجلات النظام.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clientViewModel.hideCancelledOrder(order, session.userId)
-                        pendingHideOrder = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
-                    modifier = Modifier.testTag("confirm_hide_order_button")
-                ) {
-                    Text("إخفاء")
-                }
+        SolarDeleteConfirmDialog(
+            title = "إخفاء الطلب الملغى",
+            message = "هل تريد إخفاء الطلب الملغى رقم ${order.orderNumber} من قائمتك؟ سيبقى الطلب محفوظاً في سجلات النظام.",
+            confirmText = "إخفاء",
+            dismissText = "تراجع",
+            confirmTag = "confirm_hide_order_button",
+            onConfirm = {
+                clientViewModel.hideCancelledOrder(order, session.userId)
+                pendingHideOrder = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingHideOrder = null }) { Text("تراجع") }
-            }
+            onDismiss = { pendingHideOrder = null }
         )
     }
 
@@ -785,25 +778,17 @@ fun ClientOrdersScreen(
     }
 
     pendingHideTask?.let { task ->
-        AlertDialog(
-            onDismissRequest = { pendingHideTask = null },
-            title = { Text("إخفاء الطلب الملغى") },
-            text = { Text("هل تريد إخفاء طلب ${task.serviceType.arabicLabel} (${task.requestNumber}) الملغى من قائمتك؟ سيبقى السجل محفوظاً في النظام.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clientViewModel.hideCancelledServiceTask(task, session.userId)
-                        pendingHideTask = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
-                    modifier = Modifier.testTag("confirm_hide_service_task_button")
-                ) {
-                    Text("إخفاء")
-                }
+        SolarDeleteConfirmDialog(
+            title = "إخفاء الطلب الملغى",
+            message = "هل تريد إخفاء طلب ${task.serviceType.arabicLabel} (${task.requestNumber}) الملغى من قائمتك؟ سيبقى السجل محفوظاً في النظام.",
+            confirmText = "إخفاء",
+            dismissText = "تراجع",
+            confirmTag = "confirm_hide_service_task_button",
+            onConfirm = {
+                clientViewModel.hideCancelledServiceTask(task, session.userId)
+                pendingHideTask = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingHideTask = null }) { Text("تراجع") }
-            }
+            onDismiss = { pendingHideTask = null }
         )
     }
 
@@ -2096,48 +2081,32 @@ fun NotificationsScreen(
     }
 
     pendingDeleteNotif?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteNotif = null },
-            title = { Text("حذف الإشعار") },
-            text = { Text("هل تريد حذف هذا الإشعار؟") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clientViewModel.deleteNotification(target.id)
-                        pendingDeleteNotif = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
-                    modifier = Modifier.testTag("confirm_delete_notification_button")
-                ) {
-                    Text("حذف")
-                }
+        SolarDeleteConfirmDialog(
+            title = "هل أنت متأكد من الحذف؟",
+            message = "هل تريد حذف هذا الإشعار؟",
+            confirmText = "حذف",
+            dismissText = "إلغاء",
+            confirmTag = "confirm_delete_notification_button",
+            onConfirm = {
+                clientViewModel.deleteNotification(target.id)
+                pendingDeleteNotif = null
             },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteNotif = null }) { Text("إلغاء") }
-            }
+            onDismiss = { pendingDeleteNotif = null }
         )
     }
 
     if (showDeleteAllDialog) {
-        AlertDialog(
-            onDismissRequest = { showDeleteAllDialog = false },
-            title = { Text("حذف جميع الإشعارات") },
-            text = { Text("هل أنت متأكد من رغبتك في حذف جميع الإشعارات؟") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        clientViewModel.deleteAllNotifications()
-                        showDeleteAllDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SolarRedError),
-                    modifier = Modifier.testTag("confirm_delete_all_notifications_button")
-                ) {
-                    Text("حذف الكل")
-                }
+        SolarDeleteConfirmDialog(
+            title = "حذف جميع الإشعارات",
+            message = "هل أنت متأكد من رغبتك في حذف جميع الإشعارات؟",
+            confirmText = "حذف الكل",
+            dismissText = "إلغاء",
+            confirmTag = "confirm_delete_all_notifications_button",
+            onConfirm = {
+                clientViewModel.deleteAllNotifications()
+                showDeleteAllDialog = false
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteAllDialog = false }) { Text("إلغاء") }
-            }
+            onDismiss = { showDeleteAllDialog = false }
         )
     }
 }

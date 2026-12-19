@@ -1,6 +1,5 @@
 package com.smartsolar.app.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -56,7 +55,7 @@ private val SmartSolarDarkColorScheme = darkColorScheme(
 
 @Composable
 fun SmartSolarTheme(
-    darkTheme: Boolean = false, // Light-first clean energy design as specified
+    darkTheme: Boolean = false,
     forceRtl: Boolean = true,
     content: @Composable () -> Unit
 ) {

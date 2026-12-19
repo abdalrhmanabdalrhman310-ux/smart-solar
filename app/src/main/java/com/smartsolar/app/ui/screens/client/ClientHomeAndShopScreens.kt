@@ -104,10 +104,14 @@ import com.smartsolar.app.ui.components.StatusPill
 import com.smartsolar.app.ui.theme.SolarAmberAccent
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBlueInfo
+import com.smartsolar.app.ui.theme.SolarBlueSoft
 import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
+import com.smartsolar.app.ui.theme.SolarPurpleSoft
+import com.smartsolar.app.ui.theme.SolarPurpleStats
 import com.smartsolar.app.ui.theme.SolarRedError
 import com.smartsolar.app.ui.theme.SolarRedSoft
 import com.smartsolar.app.ui.theme.SolarTextPrimary
@@ -212,6 +216,40 @@ fun ClientHomeScreen(
             }
         }
 
+        // Quick Search Bar Shortcut
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenProducts)
+                    .testTag("home_search_bar_shortcut"),
+                shape = RoundedCornerShape(16.dp),
+                color = SolarWhite,
+                border = androidx.compose.foundation.BorderStroke(1.dp, SolarBorderLight),
+                shadowElevation = 1.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "بحث عن المنتجات",
+                        tint = SolarGreenPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "ابحث عن الألواح، البطاريات، الانفرترات...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SolarTextSecondary
+                    )
+                }
+            }
+        }
+
         if (!session.isAuthenticated) {
             item {
                 SolarCard(modifier = Modifier.fillMaxWidth()) {
@@ -245,16 +283,18 @@ fun ClientHomeScreen(
             }
         }
 
-        // Hero Banner
+        // Hero Promotional Banner
         item {
-            SolarCard(
+            Surface(
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(0.dp)
+                shape = RoundedCornerShape(22.dp),
+                color = SolarGreenPrimary,
+                shadowElevation = 2.dp
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
+                        .height(186.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_solar_hero_banner),
@@ -266,10 +306,11 @@ fun ClientHomeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
-                                Brush.verticalGradient(
+                                Brush.horizontalGradient(
                                     colors = listOf(
-                                        SolarTextPrimary.copy(alpha = 0.12f),
-                                        SolarTextPrimary.copy(alpha = 0.72f)
+                                        SolarGreenDark.copy(alpha = 0.92f),
+                                        SolarGreenPrimary.copy(alpha = 0.65f),
+                                        SolarGreenPrimary.copy(alpha = 0.18f)
                                     )
                                 )
                             )
@@ -277,28 +318,45 @@ fun ClientHomeScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(16.dp)
+                            .padding(18.dp)
                     ) {
+                        Surface(
+                            color = SolarWhite.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "حاسبة ذكية ومعتمدة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SolarWhite,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "احسب منظومتك الشمسية بدقة",
                             style = MaterialTheme.typography.titleLarge,
-                            color = SolarWhite
+                            color = SolarWhite,
+                            fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "تقدير عدد الألواح والبطاريات والانفرتر المناسب لمنزلك",
                             style = MaterialTheme.typography.bodySmall,
-                            color = SolarWhite.copy(alpha = 0.9f)
+                            color = SolarWhite.copy(alpha = 0.92f)
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = onOpenCalculator,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("home_hero_calculator_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = SolarGreenPrimary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SolarWhite,
+                                contentColor = SolarGreenDark
+                            )
                         ) {
                             Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("حاسبة الطاقة الشمسية")
+                            Text("حاسبة الطاقة الشمسية", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -320,24 +378,32 @@ fun ClientHomeScreen(
                 ServiceShortcutTile(
                     title = "حاسبة الطاقة",
                     icon = Icons.Default.Calculate,
+                    accentColor = SolarGreenPrimary,
+                    softBackground = SolarGreenLight,
                     modifier = Modifier.weight(1f).testTag("shortcut_calculator"),
                     onClick = onOpenCalculator
                 )
                 ServiceShortcutTile(
                     title = "طلب تركيب",
                     icon = Icons.Default.Construction,
+                    accentColor = SolarBlueInfo,
+                    softBackground = SolarBlueSoft,
                     modifier = Modifier.weight(1f).testTag("shortcut_installation"),
                     onClick = onOpenInstallation
                 )
                 ServiceShortcutTile(
                     title = "طلب صيانة",
                     icon = Icons.Default.Build,
+                    accentColor = SolarAmberAccent,
+                    softBackground = SolarAmberSoft,
                     modifier = Modifier.weight(1f).testTag("shortcut_maintenance"),
                     onClick = onOpenMaintenance
                 )
                 ServiceShortcutTile(
                     title = "المهندسون",
                     icon = Icons.Default.Engineering,
+                    accentColor = SolarPurpleStats,
+                    softBackground = SolarPurpleSoft,
                     modifier = Modifier.weight(1f).testTag("shortcut_engineers"),
                     onClick = onOpenEngineers
                 )
@@ -500,6 +566,8 @@ private fun ServiceShortcutTile(
     title: String,
     icon: ImageVector,
     modifier: Modifier = Modifier,
+    accentColor: androidx.compose.ui.graphics.Color = SolarGreenDark,
+    softBackground: androidx.compose.ui.graphics.Color = SolarGreenLight,
     onClick: () -> Unit
 ) {
     SolarCard(
@@ -513,18 +581,19 @@ private fun ServiceShortcutTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
-                    .background(SolarGreenLight),
+                    .background(softBackground),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = title, tint = SolarGreenDark)
+                Icon(icon, contentDescription = title, tint = accentColor, modifier = Modifier.size(22.dp))
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
                 color = SolarTextPrimary,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

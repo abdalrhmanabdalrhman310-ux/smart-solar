@@ -66,11 +66,18 @@ import com.example.R
 import com.smartsolar.app.domain.model.ApprovalStatus
 import com.smartsolar.app.domain.model.UserSession
 import com.smartsolar.app.ui.components.SolarCard
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 import com.smartsolar.app.ui.theme.SolarAmberSoft
 import com.smartsolar.app.ui.theme.SolarBackground
+import com.smartsolar.app.ui.theme.SolarBorderLight
 import com.smartsolar.app.ui.theme.SolarGreenDark
 import com.smartsolar.app.ui.theme.SolarGreenLight
 import com.smartsolar.app.ui.theme.SolarGreenPrimary
+import com.smartsolar.app.ui.theme.SolarSplashDarkBottom
+import com.smartsolar.app.ui.theme.SolarSplashDarkMid
+import com.smartsolar.app.ui.theme.SolarSplashDarkTop
+import com.smartsolar.app.ui.theme.SolarSplashGlow
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
@@ -110,47 +117,127 @@ fun SplashScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(SolarWhite, SolarGreenLight.copy(alpha = 0.45f), SolarBackground)
+                    colors = listOf(SolarSplashDarkTop, SolarSplashDarkMid, SolarSplashDarkBottom)
                 )
             )
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
+        // Subtle luminous solar halo behind emblem
+        Canvas(
+            modifier = Modifier
+                .size(320.dp)
+                .alpha(alpha * 0.65f)
+        ) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        SolarSplashGlow.copy(alpha = 0.35f),
+                        SolarGreenPrimary.copy(alpha = 0.12f),
+                        SolarSplashDarkTop.copy(alpha = 0f)
+                    ),
+                    center = Offset(size.width / 2f, size.height / 2f),
+                    radius = size.minDimension / 2f
+                )
+            )
+        }
+
         Column(
             modifier = Modifier
-                .scale(scale)
-                .alpha(alpha)
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_smart_solar_mark),
-                contentDescription = "شعار Smart Solar",
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Column(
                 modifier = Modifier
-                    .size(120.dp)
-                    .clip(RoundedCornerShape(28.dp)),
-                contentScale = ContentScale.Crop
-            )
-            Spacer(modifier = Modifier.height(20.dp))
-            Text(
-                text = "SMART SOLAR",
-                style = MaterialTheme.typography.displaySmall,
-                color = SolarGreenDark,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "الطاقة الشمسية الذكية",
-                style = MaterialTheme.typography.headlineSmall,
-                color = SolarTextPrimary
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "منصة متكاملة لمنتجات وخدمات الطاقة الشمسية",
-                style = MaterialTheme.typography.bodyMedium,
-                color = SolarTextSecondary,
-                textAlign = TextAlign.Center
-            )
+                    .scale(scale)
+                    .alpha(alpha),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = SolarWhite.copy(alpha = 0.08f),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        SolarSplashGlow.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier.size(134.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(10.dp)) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_smart_solar_mark),
+                            contentDescription = "شعار Smart Solar",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(22.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(24.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WbSunny,
+                        contentDescription = null,
+                        tint = SolarSplashGlow,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "SMART SOLAR",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = SolarWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "الطاقة الشمسية الذكية",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = SolarGreenLight
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "منصة متكاملة لمنتجات وخدمات الطاقة الشمسية وتصميم المنظومات",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SolarWhite.copy(alpha = 0.72f),
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            // Quiet bottom brand action pill while transitioning automatically
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = SolarGreenPrimary.copy(alpha = 0.2f),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    SolarSplashGlow.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.alpha(alpha)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(SolarSplashGlow)
+                    )
+                    Text(
+                        text = "جاري تجهيز منصتك الشمسية...",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = SolarGreenLight
+                    )
+                }
+            }
         }
     }
 }
@@ -400,37 +487,61 @@ fun OnboardingPagerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                SolarCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Image(
-                            painter = painterResource(id = page.imageRes),
-                            contentDescription = page.title,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(180.dp)
-                                .clip(RoundedCornerShape(14.dp)),
-                            contentScale = ContentScale.Crop
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = SolarWhite,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, SolarBorderLight),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(18.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(SolarGreenLight),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .height(250.dp)
                         ) {
-                            Icon(
-                                imageVector = page.icon,
-                                contentDescription = null,
-                                tint = SolarGreenDark,
-                                modifier = Modifier.size(28.dp)
+                            Image(
+                                painter = painterResource(id = page.imageRes),
+                                contentDescription = page.title,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(18.dp)),
+                                contentScale = ContentScale.Crop
                             )
+                            Surface(
+                                shape = CircleShape,
+                                color = SolarWhite,
+                                shadowElevation = 3.dp,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .padding(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                        .background(SolarGreenLight),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = page.icon,
+                                        contentDescription = null,
+                                        tint = SolarGreenPrimary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
                         }
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(22.dp))
                         Text(
                             text = page.title,
                             style = MaterialTheme.typography.headlineMedium,
                             color = SolarTextPrimary,
+                            fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(10.dp))

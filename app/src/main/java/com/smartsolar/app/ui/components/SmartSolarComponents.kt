@@ -100,6 +100,8 @@ import com.smartsolar.app.ui.theme.SolarRedSoft
 import com.smartsolar.app.ui.theme.SolarTextPrimary
 import com.smartsolar.app.ui.theme.SolarTextSecondary
 import com.smartsolar.app.ui.theme.SolarWhite
+import com.smartsolar.app.ui.theme.SolarYellowSoft
+import androidx.compose.material3.HorizontalDivider
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,36 +110,40 @@ fun SmartSolarTopBar(
     onBackClick: (() -> Unit)? = null,
     actions: @Composable () -> Unit = {}
 ) {
-    CenterAlignedTopAppBar(
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = SolarTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
-        navigationIcon = {
-            if (onBackClick != null) {
-                IconButton(
-                    onClick = onBackClick,
-                    modifier = Modifier.testTag("top_bar_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "رجوع",
-                        tint = SolarTextPrimary
-                    )
+    Column {
+        CenterAlignedTopAppBar(
+            title = {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = SolarTextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            navigationIcon = {
+                if (onBackClick != null) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier.testTag("top_bar_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "رجوع",
+                            tint = SolarTextPrimary
+                        )
+                    }
                 }
-            }
-        },
-        actions = { actions() },
-        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-            containerColor = SolarWhite,
-            titleContentColor = SolarTextPrimary
+            },
+            actions = { actions() },
+            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                containerColor = SolarWhite,
+                titleContentColor = SolarTextPrimary
+            )
         )
-    )
+        HorizontalDivider(thickness = 1.dp, color = SolarBorderLight)
+    }
 }
 
 @Composable
@@ -154,9 +160,9 @@ fun SolarCard(
     }
     Card(
         modifier = cardModifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = SolarWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         border = BorderStroke(1.dp, SolarBorderLight)
     ) {
         Box(modifier = Modifier.padding(contentPadding)) {
@@ -417,13 +423,13 @@ fun TaskStatusBadge(status: TaskStatus) {
         TaskStatus.PENDING,
         TaskStatus.AWAITING_ASSIGNMENT,
         TaskStatus.AWAITING_ADMIN_APPROVAL,
-        TaskStatus.AWAITING_CLIENT_CONFIRMATION -> SolarAmberSoft to SolarAmberAccent
+        TaskStatus.AWAITING_CLIENT_CONFIRMATION -> SolarYellowSoft to Color(0xFF9E7700)
         TaskStatus.UNDER_REVIEW,
         TaskStatus.ASSIGNED,
         TaskStatus.ACCEPTED,
         TaskStatus.REPORT_SUBMITTED,
         TaskStatus.ADMIN_APPROVED -> SolarBlueSoft to SolarBlueInfo
-        TaskStatus.IN_PROGRESS,
+        TaskStatus.IN_PROGRESS -> SolarAmberSoft to SolarAmberAccent
         TaskStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
         TaskStatus.CANCELLED,
         TaskStatus.REJECTED -> SolarRedSoft to SolarRedError
@@ -434,8 +440,9 @@ fun TaskStatusBadge(status: TaskStatus) {
 @Composable
 fun OrderStatusBadge(status: OrderStatus) {
     val (bg, fg) = when (status) {
-        OrderStatus.PENDING -> SolarAmberSoft to SolarAmberAccent
-        OrderStatus.CONFIRMED, OrderStatus.PROCESSING, OrderStatus.SHIPPED -> SolarBlueSoft to SolarBlueInfo
+        OrderStatus.PENDING -> SolarYellowSoft to Color(0xFF9E7700)
+        OrderStatus.CONFIRMED, OrderStatus.PROCESSING -> SolarAmberSoft to SolarAmberAccent
+        OrderStatus.SHIPPED -> SolarBlueSoft to SolarBlueInfo
         OrderStatus.DELIVERED, OrderStatus.COMPLETED -> SolarGreenLight to SolarGreenDark
         OrderStatus.CANCELLED -> SolarRedSoft to SolarRedError
     }
